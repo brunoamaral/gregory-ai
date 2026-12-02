@@ -20,9 +20,9 @@ Needs Review ({{ additional_articles|length }})
 NEW CLINICAL TRIALS ({{ content_stats.total_trials }})
 ========================================
 {% for trial in trials %}
-{% include 'emails/components/trial_text.html' with trial=trial %}
+{% include 'emails/components/trial_text.html' with trial=trial trial_page_base='' %}
 {% endfor %}{% for trial in additional_trials %}
-{% include 'emails/components/trial_text.html' with trial=trial %}
+{% include 'emails/components/trial_text.html' with trial=trial trial_page_base='' %}
 {% endfor %}{% endif %}{% if not articles and not additional_articles and not trials and not additional_trials %}
 
 No New Content for Review

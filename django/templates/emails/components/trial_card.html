@@ -90,16 +90,18 @@ Usage:
             View Original Trial →
         </a>
         {% endif %}
-        <a href="https://api.{% with domain=site.domain|default:"brain-regeneration.com" %}{{ domain }}{% endwith %}/admin/gregory/clinicaltrial/{{ trial.id }}/change/" style="background-color: #059669; color: #ffffff; padding: 6px 12px; border-radius: 4px; text-decoration: none; font-weight: 500; font-size: 13px;">
+        <a href="https://api.{% with domain=site.domain|default:"brain-regeneration.com" %}{{ domain }}{% endwith %}/admin/gregory/trials/{{ trial.trial_id }}/change/" style="background-color: #059669; color: #ffffff; padding: 6px 12px; border-radius: 4px; text-decoration: none; font-weight: 500; font-size: 13px;">
             EDIT TRIAL
         </a>
         {% else %}
         <!-- Regular user links -->
-        {% if trial.link %}
-        <a href="{% add_utm_params trial.link utm_params|with_utm_content:'trial_card' site_domain %}" class="trial-card-link" style="color: #3b82f6; text-decoration: underline; font-weight: 500;">
+        {% with trial_url=trial|trial_page_url:trial_page_base %}
+        {% if trial_url %}
+        <a href="{% add_utm_params trial_url utm_params|with_utm_content:'trial_card' site_domain %}" class="trial-card-link" style="color: #3b82f6; text-decoration: underline; font-weight: 500;">
             View Trial Details →
         </a>
         {% endif %}
+        {% endwith %}
         {% endif %}
     </div>
     
