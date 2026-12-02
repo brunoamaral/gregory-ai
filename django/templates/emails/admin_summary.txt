@@ -1,4 +1,4 @@
-{% load gregory_tags %}{{ header_title|default:title|default:"Gregory AI" }} — Admin Review Required
+{% load gregory_tags %}{% autoescape off %}{{ header_title|default:title|default:"Gregory AI" }} — Admin Review Required
 
 Hello {{ admin|split:"@"|first }},
 
@@ -44,3 +44,4 @@ For the complete admin dashboard, visit https://api.{{ site.domain|default:"brai
 
 ----------------------------------------
 {% include 'emails/components/footer_text.html' %}
+{% endautoescape %}

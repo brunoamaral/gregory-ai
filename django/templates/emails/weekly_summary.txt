@@ -1,4 +1,4 @@
-{% load gregory_tags %}{{ header_title|default:title|default:"Gregory AI" }} — Your Weekly Research Summary
+{% load gregory_tags %}{% autoescape off %}{{ header_title|default:title|default:"Gregory AI" }} — Your Weekly Research Summary
 
 Good {{ greeting_time|default:"morning" }}, {% if user.first_name %}{{ user.first_name }}{% else %}{{ subscriber.email|split:"@"|first }}{% endif %}!
 
@@ -39,3 +39,4 @@ We didn't find any new relevant articles or clinical trials matching your intere
 
 ----------------------------------------
 {% include 'emails/components/footer_text.html' %}
+{% endautoescape %}

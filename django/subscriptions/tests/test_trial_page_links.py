@@ -56,9 +56,15 @@ class TrialPageLinkRenderingTest(TestCase):
 			for extension in ("html", "txt"):
 				with self.subTest(email_type=email_type, extension=extension):
 					body = self._render(email_type, extension, has_trial_pages=True)
-					# Our own page, so the click is tagged for Umami.
-					self.assertIn(f"{self.page_url}?utm_source={email_type}", body)
-					self.assertIn("utm_content=trial_card", body)
+					# Our own page, so the click is tagged for Umami. Only the
+					# HTML version escapes the ampersands: in plain text they
+					# would end up in the address and lose the tags.
+					amp = "&amp;" if extension == "html" else "&"
+					self.assertIn(
+						f"{self.page_url}?utm_source={email_type}{amp}utm_medium=email"
+						f"{amp}utm_content=trial_card",
+						body,
+					)
 					self.assertNotIn(REGISTRY_URL, body)
 
 	def test_reader_emails_link_to_registry_when_flag_off(self):
@@ -81,6 +87,18 @@ class TrialPageLinkRenderingTest(TestCase):
 					"View Trial Details",
 					self._render(email_type, "html", has_trial_pages=False),
 				)
+
+	def test_plain_text_emails_are_not_html_escaped(self):
+		registry_url = "https://registry.example.com/trial?id=1&lang=en"
+		Trials.objects.filter(pk=self.trial.pk).update(
+			title="Alzheimer's & Parkinson's", link=registry_url
+		)
+		for email_type in (*READER_EMAILS, "admin_summary"):
+			with self.subTest(email_type=email_type):
+				body = self._render(email_type, "txt", has_trial_pages=False)
+				self.assertIn("Alzheimer's & Parkinson's", body)
+				self.assertIn(registry_url, body)
+				self.assertNotIn("&amp;", body)
 
 	def test_admin_summary_links_to_registry_even_when_flag_on(self):
 		for extension in ("html", "txt"):
