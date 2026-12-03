@@ -9,6 +9,7 @@
 ## What changed
 
 - **Request URLs no longer reach the logs.** `httpx2` logged each upstream URL at INFO, so search text, author names, ORCIDs and DOIs were written to `telemetry.log` and `docker logs`, against the documented design. That logger, `httpcore2` and `mcp.server.streamable_http` are now held at WARNING. The last one wrote a line per healthcheck, 84% of the file by size.
+- **Neither do tool error texts.** The MCP SDK logged a failed tool's whole error at INFO, and some errors quote the call, such as a DOI that wasn't found. `mcp.server.mcpserver.server` is held at WARNING too, and so is `sse_starlette.sse`, which logs response bodies at DEBUG. Crashes are still logged.
 - **Telemetry no longer delays searches.** The query analysis fetched all of `/categories/` before the tool ran. 162 of 408 free-text calls took more than 10 seconds. It now uses the copy already in the cache and refreshes it in the background.
 - **Unknown tool parameters are refused.** They were dropped, so `search_articles(query=...)` returned all 57,829 articles as a success. The error lists the tool's real parameters.
 

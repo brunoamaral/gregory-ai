@@ -571,11 +571,13 @@ tail -F mcp-server/logs/telemetry.log | jq
 tail -F mcp-server/logs/intent.log | jq
 ```
 
-**Request URLs are never logged.** `httpx2` logs every upstream request at INFO with its full
-URL, which would put search text, author names, ORCIDs and DOIs in `telemetry.log`.
-`configure_logging()` holds `httpx2`, `httpcore2` and `mcp.server.streamable_http` (one
-`Terminating session` line per request, healthchecks included) at WARNING, whatever
-`LOG_LEVEL` is, `DEBUG` included. A new library that puts request data in its log messages
+**Request URLs and tool error texts are never logged.** `httpx2` logs every upstream request at
+INFO with its full URL, and the MCP SDK (`mcp.server.mcpserver.server`) logs a failed tool's
+whole error text, which can quote the call. Either would put search text, author names, ORCIDs
+or DOIs in `telemetry.log`. `configure_logging()` holds both at WARNING, whatever `LOG_LEVEL`
+is, `DEBUG` included, along with `httpcore2`, `sse_starlette.sse` (response bodies at DEBUG) and
+`mcp.server.streamable_http` (one `Terminating session` line per request, healthchecks
+included). For a failed call, read `outcome`, `error_kind` and `status_code` on `mcp_request`. A new library that puts request data in its log messages
 belongs on that list (`_QUIET_LOGGERS`): the formatter's allowlist covers fields, not the
 message text.
 

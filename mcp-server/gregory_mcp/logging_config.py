@@ -184,7 +184,18 @@ class IntentJsonFormatter(logging.Formatter):
 # - mcp.server.streamable_http logs "Terminating session: None" once per
 #   stateless request, the 30s Docker healthcheck included: 84% of telemetry.log
 #   by size in December 2026, rotating the real events out early.
-_QUIET_LOGGERS = ("httpx2", "httpcore2", "mcp.server.streamable_http")
+# - mcp.server.mcpserver.server logs a failed tool's whole error text at INFO,
+#   and those errors quote the call ("No article with DOI ... was found").
+#   `mcp_request` has the tool and error_kind; a crash is logged at ERROR and
+#   still gets through.
+# - sse_starlette.sse logs every response chunk at DEBUG.
+_QUIET_LOGGERS = (
+	"httpx2",
+	"httpcore2",
+	"mcp.server.streamable_http",
+	"mcp.server.mcpserver.server",
+	"sse_starlette.sse",
+)
 
 
 def configure_logging(level: str, log_dir: str | None = None) -> None:

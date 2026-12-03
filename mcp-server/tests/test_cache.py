@@ -296,7 +296,9 @@ async def test_peek_serves_an_expired_copy_and_refreshes_it_once_in_the_backgrou
 		return f"copy {len(fetched)}"
 
 	assert cache.peek("/categories/", None, fetch) is None
-	assert cache.peek("/categories/", None, fetch) is None  # joins the refresh in flight
+	(refresh,) = cache._refreshes.values()
+	assert cache.peek("/categories/", None, fetch) is None
+	assert list(cache._refreshes.values()) == [refresh], "one refresh at a time"
 	await asyncio.gather(*cache._refreshes.values())
 	assert fetched == [0.0]
 

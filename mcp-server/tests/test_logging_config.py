@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import dataclasses
 import json
 import logging
 import sys
@@ -7,6 +8,7 @@ from logging.handlers import RotatingFileHandler
 
 import httpx2
 import pytest
+from mcp.client import Client
 
 from gregory_mcp.logging_config import (
 	_QUIET_LOGGERS,
@@ -15,6 +17,9 @@ from gregory_mcp.logging_config import (
 	JsonFormatter,
 	configure_logging,
 )
+from gregory_mcp.server import build_server
+from gregory_mcp.tenants import init_tenant_resolution
+from tests.conftest import TEST_SETTINGS, route_by_path, tenants_payload
 
 
 @pytest.fixture(autouse=True)
@@ -250,6 +255,37 @@ async def test_upstream_request_urls_never_reach_the_log_file(tmp_path, level):
 	lines = (tmp_path / "telemetry.log").read_text()
 	assert "mcp_request" in lines
 	assert "SENSITIVE-marker" not in lines
+
+
+@pytest.mark.parametrize("level", ["INFO", "DEBUG"])
+async def test_a_failed_tools_error_text_never_reaches_the_log_file(tmp_path, mock_gregory, level):
+	"""The SDK logs the whole error at INFO, and a "not found" quotes what was
+	asked for. The caller still gets the text; the log gets the outcome only."""
+	mock_gregory.set_handler(
+		route_by_path(
+			{
+				"/tenants/": lambda request: httpx2.Response(200, json=tenants_payload({"site_id": 3, "domain": "br.test", "patents_enabled": True})),
+				"/patents/": lambda request: httpx2.Response(200, json={"count": 0, "next": None, "results": []}),
+			}
+		)
+	)
+	init_tenant_resolution(dataclasses.replace(TEST_SETTINGS, site_id_override=3))
+	configure_logging(level, log_dir=str(tmp_path))
+
+	async with Client(build_server()) as client:
+		result = await client.call_tool("get_patent", {"publication_number": "SENSITIVEMARKER"})
+
+	assert result.is_error
+	assert "SENSITIVEMARKER" in result.content[0].text
+	lines = (tmp_path / "telemetry.log").read_text()
+	assert '"outcome": "error"' in lines
+	assert "SENSITIVEMARKER" not in lines
+
+
+def test_a_crashing_tool_is_still_logged(tmp_path):
+	configure_logging("INFO", log_dir=str(tmp_path))
+	logging.getLogger("mcp.server.mcpserver.server").error("Tool 'x' raised an unexpected exception")
+	assert "unexpected exception" in (tmp_path / "telemetry.log").read_text()
 
 
 def test_healthcheck_session_lines_are_not_logged(tmp_path):

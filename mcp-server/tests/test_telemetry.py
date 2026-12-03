@@ -494,6 +494,10 @@ async def test_query_shape_never_holds_up_the_tool_call(mock_gregory, caplog):
 
 	async def call_next(ctx):
 		telemetry.record_upstream_call(5)
+		# A real tool waits on the API, which is when the background refresh
+		# runs and would count its calls against this request.
+		for _ in range(5):
+			await asyncio.sleep(0)
 		return CallToolResult(content=[], structured_content={"count": 0, "articles": []})
 
 	ctx = _make_ctx(params={"name": "search_articles", "arguments": {"search": "encephalitis outcomes"}})
@@ -505,7 +509,7 @@ async def test_query_shape_never_holds_up_the_tool_call(mock_gregory, caplog):
 		return _record_fields(record)
 
 	cold = await call()
-	await asyncio.sleep(0)  # let the background refresh start, still blocked
+	assert get_catalog_cache()._refreshes, "the refresh must still be blocked"
 	still_cold = await call()
 	for fields in (cold, still_cold):
 		assert fields["term_count"] == 2
