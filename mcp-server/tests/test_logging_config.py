@@ -5,12 +5,29 @@ import logging
 import sys
 from logging.handlers import RotatingFileHandler
 
+import httpx2
+import pytest
+
 from gregory_mcp.logging_config import (
+	_QUIET_LOGGERS,
 	INTENT_LOGGER_NAME,
 	IntentJsonFormatter,
 	JsonFormatter,
 	configure_logging,
 )
+
+
+@pytest.fixture(autouse=True)
+def _restore_logging():
+	"""configure_logging() changes process-wide loggers; without this, a test
+	that sets ERROR silences every later test that reads a warning."""
+	loggers = [logging.getLogger(name) for name in (None, INTENT_LOGGER_NAME, *_QUIET_LOGGERS)]
+	before = [(logger, logger.level, logger.handlers[:], logger.propagate) for logger in loggers]
+	yield
+	for logger, level, handlers, propagate in before:
+		logger.setLevel(level)
+		logger.handlers = handlers
+		logger.propagate = propagate
 
 
 def _make_record_with_exc_info(logger_name: str, exc_message: str) -> logging.LogRecord:
@@ -216,3 +233,35 @@ def test_configure_logging_falls_back_when_log_dir_is_unwritable(tmp_path):
 	assert not isinstance(root_handlers[0], RotatingFileHandler)
 	assert len(intent_handlers) == 1 and isinstance(intent_handlers[0], logging.StreamHandler)
 	assert not isinstance(intent_handlers[0], RotatingFileHandler)
+
+
+@pytest.mark.parametrize("level", ["INFO", "DEBUG"])
+async def test_upstream_request_urls_never_reach_the_log_file(tmp_path, level):
+	"""httpx2 logs each request's full URL as its *message*, which the
+	formatter's field allowlist does not touch. Drives a real client through the
+	real handlers: names, ORCIDs and search text sat in telemetry.log this way."""
+	configure_logging(level, log_dir=str(tmp_path))
+
+	transport = httpx2.MockTransport(lambda request: httpx2.Response(200, json={}))
+	async with httpx2.AsyncClient(transport=transport, base_url="https://gregory.test") as client:
+		await client.get("/authors/", params={"full_name": "SENSITIVE-marker"})
+	logging.getLogger("gregory_mcp.telemetry").info("mcp_request")
+
+	lines = (tmp_path / "telemetry.log").read_text()
+	assert "mcp_request" in lines
+	assert "SENSITIVE-marker" not in lines
+
+
+def test_healthcheck_session_lines_are_not_logged(tmp_path):
+	configure_logging("INFO", log_dir=str(tmp_path))
+	logging.getLogger("mcp.server.streamable_http").info("Terminating session: None")
+	logging.getLogger("mcp.server.streamable_http").warning("something worth keeping")
+
+	lines = (tmp_path / "telemetry.log").read_text()
+	assert "Terminating session" not in lines
+	assert "something worth keeping" in lines
+
+
+def test_quiet_loggers_are_never_louder_than_the_configured_level():
+	configure_logging("ERROR")
+	assert not logging.getLogger("httpx2").isEnabledFor(logging.WARNING)

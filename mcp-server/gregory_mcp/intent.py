@@ -60,18 +60,19 @@ _GEOGRAPHY_HINTS = (
 _GEOGRAPHY_RE = re.compile(r"\b(" + "|".join(_GEOGRAPHY_HINTS) + r")\b", re.IGNORECASE)
 
 
-async def _matches_a_category_term(text: str) -> bool:
+def _matches_a_category_term(text: str) -> bool:
 	"""Reuses query_shape's taxonomy match (imported lazily — same
 	telemetry -> query_shape -> cache -> client -> telemetry cycle this
 	module sits inside of) to ask "does this text contain a term from
 	Gregory's own public category vocabulary?" without duplicating the
-	tokenizer/index. A taxonomy-fetch failure degrades to "no match" rather
-	than raising — this is one signal among several, not load-bearing.
+	tokenizer/index. A taxonomy not yet in the cache, or any failure, degrades
+	to "no match" rather than waiting or raising — this is one signal among
+	several, not load-bearing, and the search it describes is waiting on it.
 	"""
 	from . import query_shape
 
 	try:
-		shape = await query_shape.analyze(text)
+		shape = query_shape.analyze(text)
 	except Exception:
 		return False
 	return bool(shape and shape.matched_category_slugs)
@@ -95,7 +96,7 @@ async def scan_for_pii(text: str) -> list[str]:
 		flags.append("age_specificity")
 
 	has_geography = bool(_GEOGRAPHY_RE.search(text))
-	if (has_age or has_geography) and await _matches_a_category_term(text):
+	if (has_age or has_geography) and _matches_a_category_term(text):
 		flags.append("specificity_co_occurrence")
 
 	return flags
