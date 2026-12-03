@@ -20,7 +20,7 @@ protection here is exposure duration and review, not content reduction:
   with the private-tenant design and its retention and access rules
   (decided 2026-09-16, PR #872 review). IntentJsonFormatter enforces this
   at the file writer too, so a future call site cannot reintroduce it.
-- a 90-day rolling retention / hard delete window (deploy-side, Phase 6)
+- a 90-day hard delete of the on-disk stream (intent_retention.py)
 - a heuristic PII scan on write that flags without blocking, feeding the
   scheduled review in the plan's Phase 5
 

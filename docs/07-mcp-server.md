@@ -559,8 +559,23 @@ tail -F mcp-server/logs/telemetry.log | jq
 tail -F mcp-server/logs/intent.log | jq
 ```
 
-This ships persistence and rotation only. The 90-day `intent` hard-delete retention
-policy from `MCP-TELEMETRY-PLAN.md`'s Phase 6 is still separate, not-yet-built work.
+#### Intent lines are deleted after 90 days
+
+Rotation is by size, so on its own it would keep intent text for years. The server
+therefore deletes every line in `intent.log` and its rotated backups once its `ts` is 90
+days old (`mcp-server/gregory_mcp/intent_retention.py`). It sweeps when it starts and then
+every hour, so no cron job is needed and it works while nobody is searching. A line whose
+`ts` can't be read is deleted too, because its age can never be known. The period is fixed
+in code; there is no setting for it.
+
+- A sweep that deletes something writes `mcp_intent_pruned lines=<n>` to the telemetry
+  stream. A sweep that fails writes the warning `mcp_intent_prune_failed`, leaves the file
+  it was working on whole, and is tried again an hour later.
+- Deletion is permanent. Anything that should outlast 90 days has to be summarised first.
+- It covers these files only. The copy in `docker logs` goes when the container is
+  recreated, as deploying a new image does, or when Docker's log driver rotates it out. Backups
+  or copies of `mcp-server/logs/` made outside the server are not touched.
+- `telemetry.log` has no time limit, only the size rotation.
 
 ## Deployment
 
