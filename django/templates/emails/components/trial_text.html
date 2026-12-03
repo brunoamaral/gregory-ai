@@ -1,6 +1,6 @@
 {% load gregory_tags %}{{ trial.title }}
-{% if trial.link %}{% add_utm_params trial.link utm_params|with_utm_content:'trial_card' site_domain %}
-{% endif %}{% if trial.phase_normalized and trial.phase_normalized != "other" %}Phase: {{ trial.get_phase_normalized_display }}
+{% with trial_url=trial|trial_page_url:trial_page_base %}{% if trial_url %}{% add_utm_params trial_url utm_params|with_utm_content:'trial_card' site_domain %}
+{% endif %}{% endwith %}{% if trial.phase_normalized and trial.phase_normalized != "other" %}Phase: {{ trial.get_phase_normalized_display }}
 {% elif trial.phase %}Phase: {{ trial.phase }}
 {% endif %}{% if trial.recruitment_status_normalized or trial.recruitment_status %}Status: {% if trial.recruitment_status_normalized and trial.recruitment_status_normalized != "other" %}{{ trial.get_recruitment_status_normalized_display }}{% else %}{{ trial.recruitment_status }}{% endif %}
 {% endif %}{% if trial.brief_summary %}{{ trial.brief_summary|clean_html_tags|truncatechars:350 }}

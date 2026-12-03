@@ -242,6 +242,17 @@ When the flag is off (the default), all of the above link to `https://orcid.org/
 
 ---
 
+## Clinical trial page links
+
+Some sites publish a page for each clinical trial at `/trials/<trial_id>/`. Tick **Sitemap include trials** in the Site's Custom Setting (under **Sitemap**) to have GregoryAI link trials there instead of the trial registry:
+
+- **Trial alert and weekly digest emails** — each trial links to `https://{site.domain}/trials/{trial_id}/`, with UTM parameters.
+- **RSS feeds** — trial items link to the same page.
+
+When the flag is off (the default), all of the above link to the trial registry's page. The admin summary email always links to the registry. The flag applies even when **Generate sitemap** is off.
+
+---
+
 ## Site Resolution Order
 
 Emails are sent per **List** (`subscriptions.Lists`), not per Team — each list carries its own `site` FK, auto-populated on save if left blank:

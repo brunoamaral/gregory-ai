@@ -1,4 +1,4 @@
-{% load gregory_tags %}{{ header_title|default:title|default:"Gregory AI" }} — Admin Review Required
+{% load gregory_tags %}{% autoescape off %}{{ header_title|default:title|default:"Gregory AI" }} — Admin Review Required
 
 Hello {{ admin|split:"@"|first }},
 
@@ -20,9 +20,9 @@ Needs Review ({{ additional_articles|length }})
 NEW CLINICAL TRIALS ({{ content_stats.total_trials }})
 ========================================
 {% for trial in trials %}
-{% include 'emails/components/trial_text.html' with trial=trial %}
+{% include 'emails/components/trial_text.html' with trial=trial trial_page_base='' %}
 {% endfor %}{% for trial in additional_trials %}
-{% include 'emails/components/trial_text.html' with trial=trial %}
+{% include 'emails/components/trial_text.html' with trial=trial trial_page_base='' %}
 {% endfor %}{% endif %}{% if not articles and not additional_articles and not trials and not additional_trials %}
 
 No New Content for Review
@@ -44,3 +44,4 @@ For the complete admin dashboard, visit https://api.{{ site.domain|default:"brai
 
 ----------------------------------------
 {% include 'emails/components/footer_text.html' %}
+{% endautoescape %}

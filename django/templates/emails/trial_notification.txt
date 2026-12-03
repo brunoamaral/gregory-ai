@@ -1,4 +1,4 @@
-{% load gregory_tags %}{{ header_title|default:title|default:"Gregory AI" }} — New Clinical Trials Notification
+{% load gregory_tags %}{% autoescape off %}{{ header_title|default:title|default:"Gregory AI" }} — New Clinical Trials Notification
 
 We've found {{ content_stats.total_trials|default:0 }} new clinical trial{{ content_stats.total_trials|default:0|pluralize }} that match your research interests.
 {% if trials or additional_trials %}
@@ -19,3 +19,4 @@ No new clinical trials matching your interests were found at this time. We'll co
 
 ----------------------------------------
 {% include 'emails/components/footer_text.html' %}
+{% endautoescape %}

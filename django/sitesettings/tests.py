@@ -12,7 +12,7 @@ from gregory.visibility import visible_subject_ids
 
 from .admin import CustomSettingAdminForm
 from .models import CustomSetting
-from .utils import author_page_base
+from .utils import author_page_base, trial_page_base
 
 
 class SenderNameFallbackTests(TestCase):
@@ -103,6 +103,28 @@ class AuthorPageBaseTests(TestCase):
 
 	def test_missing_site_returns_empty(self):
 		self.assertEqual(author_page_base(None), "")
+
+
+class TrialPageBaseTests(TestCase):
+	"""trial_page_base follows sitemap_include_trials, not has_author_pages.
+	Domain handling is shared with author_page_base, tested above."""
+
+	def setUp(self):
+		self.site = Site.objects.create(domain="brain-regeneration.com", name="BR")
+
+	def test_flag_off_returns_empty(self):
+		cs = CustomSetting.objects.create(
+			site=self.site, title="Trials Off", has_author_pages=True
+		)
+		self.assertEqual(trial_page_base(self.site, cs), "")
+
+	def test_flag_on_returns_base_url(self):
+		cs = CustomSetting.objects.create(
+			site=self.site, title="Trials On", sitemap_include_trials=True
+		)
+		self.assertEqual(
+			trial_page_base(self.site, cs), "https://brain-regeneration.com/trials"
+		)
 
 
 class SitemapTrialStatusesAdminFormTests(TestCase):

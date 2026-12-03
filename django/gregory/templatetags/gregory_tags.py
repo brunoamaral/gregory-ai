@@ -218,6 +218,19 @@ def author_profile_url(orcid, base=""):
 	return f"{base.rstrip('/')}/{orcid}/"
 
 
+@register.filter
+def trial_page_url(trial, base=""):
+	"""
+	Link target for a trial: the site's trial page when configured, else the trial registry's page.
+	Usage: {{ trial|trial_page_url:trial_page_base }}
+	"""
+	if not trial:
+		return ""
+	if not base:
+		return trial.link or ""
+	return f"{base.rstrip('/')}/{trial.trial_id}/"
+
+
 def _days(count):
 	return f"{count:,} day{'' if count == 1 else 's'}"
 

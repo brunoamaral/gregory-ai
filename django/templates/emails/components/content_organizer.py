@@ -6,7 +6,7 @@ for different email types and subscriber preferences.
 
 from django.utils import timezone
 from gregory.models import Articles, Trials
-from sitesettings.utils import author_page_base
+from sitesettings.utils import author_page_base, trial_page_base
 import logging
 
 logger = logging.getLogger(__name__)
@@ -429,6 +429,9 @@ class EmailRenderingPipeline:
 			# Base URL for author profile pages when this site publishes them,
 			# else "" (templates fall back to orcid.org).
 			"author_page_base": author_page_base(site, custom_settings),
+			# Base URL for clinical trial pages when this site publishes them,
+			# else "" (templates fall back to the trial registry's page).
+			"trial_page_base": trial_page_base(site, custom_settings),
 			# UTM parameters for link tracking
 			"utm_params": utm_params or {},
 			# Footer context from CustomSetting, falling back to site domain when not set.
