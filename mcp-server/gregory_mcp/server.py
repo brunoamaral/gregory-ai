@@ -29,6 +29,7 @@ from .site import SiteMiddleware
 from .telemetry import TelemetryMiddleware
 from .tenants import TenantGateMiddleware
 from .tool_access import ToolAccessMiddleware
+from .tool_arguments import refuse_unknown_arguments
 from .tools import articles, authors, catalog, labs, medicines, patents, stats, trials
 from .tools import editor as editor_tools
 from .tools import sources as source_tools
@@ -81,8 +82,9 @@ CATALOG_READ_CACHE = CacheHint(ttl_ms=CATALOG_CACHE_TTL_MS, scope="private")
 # 30 minutes bounds how long a client can hold a stale catalog after a deploy.
 # Staleness here is benign in both directions: a client missing a NEW parameter is
 # merely degraded, and one sending a REMOVED parameter is rejected against the
-# current schema. Neither is the silent-wrong-results failure mode that unknown
-# *API* query params cause, since django-filter ignores those instead of erroring.
+# current schema (tool_arguments.py). Neither is the silent-wrong-results failure mode
+# that unknown *API* query params cause, since django-filter ignores those instead of
+# erroring.
 STATIC_CACHE = CacheHint(ttl_ms=30 * 60 * 1000, scope="private")
 
 # Module-level so tests can assert on it: MCPServer keeps no public accessor for
@@ -223,6 +225,9 @@ def build_server(editor: bool = False) -> MCPServer:
 		server.add_tool(source_tools.list_sources, annotations=READ_ONLY)
 		server.add_tool(source_tools.preview_source, annotations=READ_ONLY_OPEN_WORLD)
 		server.add_tool(source_tools.create_source, annotations=EDIT_CREATE)
+
+	# After the last add_tool: it rewrites the tools registered so far.
+	refuse_unknown_arguments(server)
 
 	_replace_handler(server, "prompts/list", types.PaginatedRequestParams, prompts.list_prompts)
 	_replace_handler(server, "prompts/get", types.GetPromptRequestParams, prompts.get_prompt)

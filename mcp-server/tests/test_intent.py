@@ -54,10 +54,10 @@ def intent_records():
 
 
 def _patch_categories(monkeypatch, categories):
-	async def fake_get_all_pages_cached(path, params=None):
+	def fake_get_all_pages_if_cached(path, params=None):
 		return categories
 
-	monkeypatch.setattr(query_shape, "get_all_pages_cached", fake_get_all_pages_cached)
+	monkeypatch.setattr(query_shape, "get_all_pages_if_cached", fake_get_all_pages_if_cached)
 
 
 # --- scan_for_pii -----------------------------------------------------------
@@ -133,10 +133,10 @@ async def test_geography_token_with_category_match_triggers_co_occurrence(monkey
 
 
 async def test_co_occurrence_check_degrades_gracefully_when_taxonomy_fetch_fails(monkeypatch):
-	async def failing_fetch(path, params=None):
+	def failing_fetch(path, params=None):
 		raise RuntimeError("upstream unreachable")
 
-	monkeypatch.setattr(query_shape, "get_all_pages_cached", failing_fetch)
+	monkeypatch.setattr(query_shape, "get_all_pages_if_cached", failing_fetch)
 
 	flags = await intent.scan_for_pii("a 7-year-old with encephalitis")
 	assert "specificity_co_occurrence" not in flags

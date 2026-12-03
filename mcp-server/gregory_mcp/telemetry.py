@@ -99,6 +99,13 @@ _accumulator: contextvars.ContextVar["_UpstreamAccumulator | None"] = contextvar
 )
 
 
+def detach_from_request() -> None:
+	"""Called at the start of a background task. A task inherits a copy of its
+	creator's context, accumulator included, so without this its upstream calls
+	would be counted against whichever request happened to start it."""
+	_accumulator.set(None)
+
+
 def record_upstream_call(duration_ms: float) -> None:
 	"""Called by GregoryClient.get() after each HTTP attempt (including
 	retries, so upstream_calls > 1 signals a request that hit retry logic)."""
@@ -198,12 +205,14 @@ def _result_shape(payload: Any) -> tuple[int | None, int | None, bool | None]:
 	return result_count, total_count, has_next
 
 
-async def _annotate_query_shape(event: dict[str, Any], tool_name: str, arguments: dict[str, Any]) -> None:
+def _annotate_query_shape(event: dict[str, Any], tool_name: str, arguments: dict[str, Any]) -> None:
 	"""Adds Phase 2's shape/taxonomy fields to `event` for the three tools
 	that take a free-text query — a no-op for every other tool, and
-	best-effort here: a taxonomy-fetch failure (the Gregory API being down)
-	must never fail the request telemetry is describing, so any exception
-	is swallowed and logged rather than propagated.
+	best-effort here: any exception is swallowed and logged rather than
+	propagated, and nothing here waits for the API. Not `async` on purpose:
+	this runs before the tool does, so awaiting the taxonomy (all of
+	/categories/, ~20s on a cold cache) delayed the very call it describes.
+	With no taxonomy held yet, the two match fields are left out.
 
 	Imports query_shape lazily: query_shape -> cache -> client -> telemetry
 	is a real cycle at module-load time (client.py and cache.py both call
@@ -220,7 +229,7 @@ async def _annotate_query_shape(event: dict[str, Any], tool_name: str, arguments
 	from . import query_shape
 
 	try:
-		shape = await query_shape.analyze(text)
+		shape = query_shape.analyze(text)
 	except Exception:
 		logger.warning("query_shape_analysis_failed", exc_info=True)
 		return
@@ -231,8 +240,10 @@ async def _annotate_query_shape(event: dict[str, Any], tool_name: str, arguments
 	event["has_boolean_ops"] = shape.has_boolean_ops
 	event["has_quoted_phrase"] = shape.has_quoted_phrase
 	event["length_bucket"] = shape.length_bucket
-	event["matched_category_slugs"] = shape.matched_category_slugs
-	event["unmatched_term_count"] = shape.unmatched_term_count
+	# None is "not checked", which an absent field says; [] is "matched nothing".
+	if shape.matched_category_slugs is not None:
+		event["matched_category_slugs"] = shape.matched_category_slugs
+		event["unmatched_term_count"] = shape.unmatched_term_count
 
 
 class TelemetryMiddleware(ServerMiddleware[Any]):
@@ -284,7 +295,7 @@ class TelemetryMiddleware(ServerMiddleware[Any]):
 					value = _sanitized_logged_value(key, arguments.get(key))
 					if value is not None:
 						event[key] = value
-				await _annotate_query_shape(event, tool_name, arguments)
+				_annotate_query_shape(event, tool_name, arguments)
 
 		client_info = ctx.meta.get(CLIENT_INFO_META_KEY) if ctx.meta else None
 		if isinstance(client_info, dict):
