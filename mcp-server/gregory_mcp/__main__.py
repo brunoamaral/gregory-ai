@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 
+from . import intent_retention
 from .client import init_client
 from .config import load_settings
 from .logging_config import configure_logging
@@ -24,6 +25,7 @@ logger = logging.getLogger("gregory_mcp")
 def main() -> None:
 	settings = load_settings()
 	configure_logging(settings.log_level, settings.log_dir)
+	intent_retention.start()
 	init_client(settings)
 	init_tenant_resolution(settings)
 
