@@ -569,8 +569,8 @@ every hour, so no cron job is needed and it works while nobody is searching. A l
 in code; there is no setting for it.
 
 - A sweep that deletes something writes `mcp_intent_pruned lines=<n>` to the telemetry
-  stream. A sweep that fails writes the warning `mcp_intent_prune_failed`, leaves the file
-  it was working on whole, and is tried again an hour later.
+  stream. If a file can't be processed, it is left whole, the others are still pruned, the
+  warning `mcp_intent_prune_failed` is written, and the sweep is tried again an hour later.
 - Deletion is permanent. Anything that should outlast 90 days has to be summarised first.
 - It covers these files only. The copy in `docker logs` goes when the container is
   recreated, as deploying a new image does, or when Docker's log driver rotates it out. Backups

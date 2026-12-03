@@ -45,10 +45,13 @@ def _prune_file(path: Path, scratch: Path, cutoff: float) -> int:
 		return 0
 	# Written beside the file and swapped in, so a crash or a full disk part-way
 	# leaves the original whole. copymode: an operator may have tightened it.
-	scratch.touch()
-	shutil.copymode(path, scratch)
-	scratch.write_bytes(b"".join(kept))
-	os.replace(scratch, path)
+	try:
+		scratch.touch()
+		shutil.copymode(path, scratch)
+		scratch.write_bytes(b"".join(kept))
+		os.replace(scratch, path)
+	finally:
+		scratch.unlink(missing_ok=True)  # it holds intent text too
 	return len(lines) - len(kept)
 
 
@@ -59,24 +62,33 @@ def prune(handler: RotatingFileHandler, now: float | None = None) -> int:
 	rotation renames, a file being rewritten. Closing the stream first matters:
 	the handler would otherwise go on appending to the replaced file. It reopens
 	by itself on the next write.
+
+	A file that can't be processed doesn't stop the others from being pruned;
+	its error is raised once they are done.
 	"""
 	cutoff = (time.time() if now is None else now) - RETENTION_SECONDS
 	live = Path(handler.baseFilename)
 	scratch = live.with_name(live.name + ".pruning")
 	backup_name = re.compile(re.escape(live.name) + r"\.\d+")
 	removed = 0
+	failure: OSError | None = None
 	handler.acquire()
 	try:
 		if handler.stream:
 			handler.stream.close()
 			handler.stream = None
-		# Left by a sweep that was killed; it holds intent text too.
+		# Left by a sweep that was killed.
 		scratch.unlink(missing_ok=True)
 		for path in sorted(live.parent.iterdir()):
 			if path == live or backup_name.fullmatch(path.name):
-				removed += _prune_file(path, scratch, cutoff)
+				try:
+					removed += _prune_file(path, scratch, cutoff)
+				except OSError as error:
+					failure = error
 	finally:
 		handler.release()
+	if failure:
+		raise failure
 	return removed
 
 
