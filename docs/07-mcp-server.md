@@ -216,6 +216,18 @@ updating a category (a matching term with an intervention modality), and an edit
 told not to use `set_medicine_link` for it. An editor's reads go to
 `/editor/medicines/`, which applies the same rule to the site's whole scope.
 
+### Unknown parameters
+
+A call that passes a parameter the tool doesn't have is refused, and nothing is run. The
+error names the unknown parameter and lists the real ones, e.g. `search_articles has no
+parameter named query. Nothing was run. Its parameters are: ...`. Every tool's input schema
+says so too (`additionalProperties: false`).
+
+The SDK's own default is to drop unknown parameters, which for a search tool meant a guessed
+name (`query` for `search`, `limit` for `page_size`) returned the whole unfiltered database as
+a success. `gregory_mcp/tool_arguments.py` changes that for every registered tool, so a new
+tool needs nothing extra.
+
 ### `search` syntax
 
 `search_articles`'s, `search_trials`'s and `search_patents`'s `search` parameter is boolean (same semantics
@@ -558,6 +570,24 @@ which then stops following:
 tail -F mcp-server/logs/telemetry.log | jq
 tail -F mcp-server/logs/intent.log | jq
 ```
+
+**Request URLs and tool error texts are never logged.** `httpx2` logs every upstream request at
+INFO with its full URL, and the MCP SDK (`mcp.server.mcpserver.server`) logs a failed tool's
+whole error text, which can quote the call. Either would put search text, author names, ORCIDs
+or DOIs in `telemetry.log`. `configure_logging()` holds both at WARNING, whatever `LOG_LEVEL`
+is, `DEBUG` included, along with `httpcore2`, `sse_starlette.sse` (response bodies at DEBUG) and
+`mcp.server.streamable_http` (one `Terminating session` line per request, healthchecks
+included). For a failed call, read `outcome`, `error_kind` and `status_code` on `mcp_request`. A new library that puts request data in its log messages
+belongs on that list (`_QUIET_LOGGERS`): the formatter's allowlist covers fields, not the
+message text.
+
+**Query analysis never waits for the API.** On free-text searches, `mcp_request` records the
+query's shape (`term_count`, `length_bucket`, ...) and which categories its words match
+(`matched_category_slugs`, `unmatched_term_count`). The match uses whatever copy of
+`/categories/` the server already holds, an expired one included, and refreshes it in the
+background. When there is no copy yet, just after a restart, the two match fields are left
+out: absent means "not checked", `[]` means "matched nothing". The `specificity_co_occurrence`
+flag on `mcp_intent` uses the same match, so it can't fire until then either.
 
 This ships persistence and rotation only. The 90-day `intent` hard-delete retention
 policy from `MCP-TELEMETRY-PLAN.md`'s Phase 6 is still separate, not-yet-built work.

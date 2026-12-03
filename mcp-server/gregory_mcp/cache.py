@@ -22,13 +22,16 @@ the 2026-07-28 spec revision deliberately removed.
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 from collections.abc import Awaitable, Callable
 from typing import Any
 
 from .client import get_client
 from .site_context import get_cache_tier, get_current_site_id
-from .telemetry import record_cache_status
+from .telemetry import detach_from_request, record_cache_status
+
+logger = logging.getLogger("gregory_mcp.cache")
 
 # The single source of truth for how long the catalog is considered fresh.
 # CacheHint (server.py, the client-facing MCP `ttlMs` hint) and this
@@ -56,6 +59,9 @@ class CatalogCache:
 		self._clock = clock
 		self._entries: dict[str, _Entry] = {}
 		self._locks: dict[str, asyncio.Lock] = {}
+		# Background refreshes in flight, by key. Holding the task is also what
+		# keeps it alive: the event loop itself only has a weak reference.
+		self._refreshes: dict[str, asyncio.Task[None]] = {}
 
 	def _key(self, path: str, params: dict[str, Any] | None) -> str:
 		# None-valued params are dropped the same way client.get() drops them
@@ -116,6 +122,31 @@ class CatalogCache:
 			self._entries[key] = _Entry(value, self._clock() + self._ttl_seconds)
 			return value
 
+	def peek(self, path: str, params: dict[str, Any] | None, fetch: Callable[[], Awaitable[Any]]) -> Any | None:
+		"""The copy already held for (path, params), even an expired one, or
+		None if there is none. Never waits.
+
+		When that copy is missing or expired, starts one background refresh so a
+		later call finds a fresh one. The refresh goes through get_or_fetch(), so
+		it shares the single-flight lock with ordinary callers.
+		"""
+		key = self._key(path, params)
+		entry = self._entries.get(key)
+		if (entry is None or entry.expires_at <= self._clock()) and key not in self._refreshes:
+			# create_task copies the current context, so the refresh keeps this
+			# request's site and tier, and lands on the same key.
+			task = asyncio.create_task(self._refresh(path, params, fetch))
+			self._refreshes[key] = task
+			task.add_done_callback(lambda _task: self._refreshes.pop(key, None))
+		return None if entry is None else entry.value
+
+	async def _refresh(self, path: str, params: dict[str, Any] | None, fetch: Callable[[], Awaitable[Any]]) -> None:
+		detach_from_request()
+		try:
+			await self.get_or_fetch(path, params, fetch)
+		except Exception:
+			logger.warning("catalog_refresh_failed", extra={"path": path}, exc_info=True)
+
 	def clear(self) -> None:
 		self._entries.clear()
 		self._locks.clear()
@@ -137,6 +168,13 @@ def reset_catalog_cache() -> None:
 	_catalog_cache = None
 
 
+def _fetch_all_pages(path: str, params: dict[str, Any] | None) -> Callable[[], Awaitable[list[dict[str, Any]]]]:
+	async def fetch() -> list[dict[str, Any]]:
+		return await get_client().get_all_pages(path, params)
+
+	return fetch
+
+
 async def get_all_pages_cached(path: str, params: dict[str, Any] | None = None) -> list[dict[str, Any]]:
 	"""Cached `client.get_all_pages` for the two catalog endpoints.
 
@@ -146,7 +184,13 @@ async def get_all_pages_cached(path: str, params: dict[str, Any] | None = None) 
 	share one cache entry per (path, params) instead of each fetching their
 	own copy of the same data.
 	"""
-	async def fetch() -> list[dict[str, Any]]:
-		return await get_client().get_all_pages(path, params)
+	return await get_catalog_cache().get_or_fetch(path, params, _fetch_all_pages(path, params))
 
-	return await get_catalog_cache().get_or_fetch(path, params, fetch)
+
+def get_all_pages_if_cached(path: str, params: dict[str, Any] | None = None) -> list[dict[str, Any]] | None:
+	"""Like get_all_pages_cached, but never waits for the API: returns the copy
+	already held (an expired one included), or None, and refreshes it in the
+	background. For best-effort annotation, which must not hold up a caller —
+	anything a caller actually asked for belongs on get_all_pages_cached.
+	"""
+	return get_catalog_cache().peek(path, params, _fetch_all_pages(path, params))

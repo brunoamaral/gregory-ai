@@ -281,3 +281,72 @@ async def test_get_all_pages_cached_reuses_process_wide_cache(mock_gregory):
 	await get_all_pages_cached("/subjects/")
 
 	assert len(calls) == 1
+
+
+# --- peek: the non-waiting read used by telemetry -------------------------
+
+
+async def test_peek_serves_an_expired_copy_and_refreshes_it_once_in_the_background():
+	now = [0.0]
+	cache = CatalogCache(ttl_ms=1000, clock=lambda: now[0])
+	fetched = []
+
+	async def fetch():
+		fetched.append(now[0])
+		return f"copy {len(fetched)}"
+
+	assert cache.peek("/categories/", None, fetch) is None
+	(refresh,) = cache._refreshes.values()
+	assert cache.peek("/categories/", None, fetch) is None
+	assert list(cache._refreshes.values()) == [refresh], "one refresh at a time"
+	await asyncio.gather(*cache._refreshes.values())
+	assert fetched == [0.0]
+
+	assert cache.peek("/categories/", None, fetch) == "copy 1"
+	assert not cache._refreshes, "a fresh copy must not be refetched"
+
+	now[0] = 5.0
+	assert cache.peek("/categories/", None, fetch) == "copy 1"
+	await asyncio.gather(*cache._refreshes.values())
+	assert cache.peek("/categories/", None, fetch) == "copy 2"
+
+
+async def test_a_failed_background_refresh_is_logged_and_tried_again(caplog):
+	cache = CatalogCache()
+
+	async def failing_fetch():
+		raise RuntimeError("upstream unreachable")
+
+	async def fetch():
+		return "copy"
+
+	assert cache.peek("/categories/", None, failing_fetch) is None
+	await asyncio.gather(*cache._refreshes.values())
+	assert "catalog_refresh_failed" in [r.getMessage() for r in caplog.records]
+
+	assert cache.peek("/categories/", None, fetch) is None
+	await asyncio.gather(*cache._refreshes.values())
+	assert cache.peek("/categories/", None, fetch) == "copy"
+
+
+async def test_a_background_refresh_stays_on_the_site_that_started_it():
+	"""The refresh outlives the request, whose site is reset by then."""
+	cache = CatalogCache()
+
+	async def fetch():
+		return "site 1 categories"
+
+	token = _current_site_id.set(1)
+	try:
+		cache.peek("/categories/", None, fetch)
+	finally:
+		_current_site_id.reset(token)
+	await asyncio.gather(*cache._refreshes.values())
+
+	for site_id, expected in ((2, None), (1, "site 1 categories")):
+		token = _current_site_id.set(site_id)
+		try:
+			assert cache.peek("/categories/", None, fetch) == expected
+		finally:
+			_current_site_id.reset(token)
+	await asyncio.gather(*cache._refreshes.values())

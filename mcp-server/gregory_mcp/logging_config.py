@@ -173,12 +173,41 @@ class IntentJsonFormatter(logging.Formatter):
 		return json.dumps(payload)
 
 
+# Third-party loggers held at WARNING whatever LOG_LEVEL says. The formatters'
+# allowlists gate *fields*, not the message itself, so a library that puts data
+# in its message text goes straight past them:
+#
+# - httpx2 logs every request at INFO with its full URL, so a search's text, an
+#   author's name, an ORCID and a DOI all reached telemetry.log that way.
+#   httpcore2 does the same at DEBUG. `mcp_request` already records the upstream
+#   call count and duration, and client.py logs retries and transport errors.
+# - mcp.server.streamable_http logs "Terminating session: None" once per
+#   stateless request, the 30s Docker healthcheck included: 84% of telemetry.log
+#   by size in December 2026, rotating the real events out early.
+# - mcp.server.mcpserver.server logs a failed tool's whole error text at INFO,
+#   and those errors quote the call ("No article with DOI ... was found").
+#   `mcp_request` has the tool and error_kind; a crash is logged at ERROR and
+#   still gets through.
+# - sse_starlette.sse logs every response chunk at DEBUG.
+_QUIET_LOGGERS = (
+	"httpx2",
+	"httpcore2",
+	"mcp.server.streamable_http",
+	"mcp.server.mcpserver.server",
+	"sse_starlette.sse",
+)
+
+
 def configure_logging(level: str, log_dir: str | None = None) -> None:
 	handler = logging.StreamHandler(sys.stdout)
 	handler.setFormatter(JsonFormatter())
 	root = logging.getLogger()
 	root.handlers = [handler]
 	root.setLevel(level)
+	for name in _QUIET_LOGGERS:
+		# max(): a logger's own level overrides root's, so a plain WARNING would
+		# make these louder than LOG_LEVEL=ERROR asks for.
+		logging.getLogger(name).setLevel(max(root.level, logging.WARNING))
 
 	# `intent` goes to stderr, not stdout — a distinct OS-level stream, not
 	# just a distinct logger name, so it can be routed and retained

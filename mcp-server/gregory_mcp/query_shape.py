@@ -14,7 +14,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from .cache import get_all_pages_cached
+from .cache import get_all_pages_if_cached
 
 # A query tripping any of these is dropped from shape analysis entirely
 # rather than attempted-and-redacted — cheap insurance against a pasted
@@ -50,8 +50,9 @@ class QueryShape:
 	has_boolean_ops: bool
 	has_quoted_phrase: bool
 	length_bucket: str
-	matched_category_slugs: list[str]
-	unmatched_term_count: int
+	# Both None when the taxonomy wasn't in the cache yet (see analyze()).
+	matched_category_slugs: list[str] | None
+	unmatched_term_count: int | None
 
 
 def _length_bucket(length: int) -> str:
@@ -103,17 +104,24 @@ class TaxonomyIndex:
 		return sorted(matched_slugs), unmatched
 
 
-async def analyze(text: str) -> QueryShape | None:
+def analyze(text: str) -> QueryShape | None:
 	"""Shape + taxonomy match for `text`, or None if it's blank or looks
 	like it might carry an identifier — analysis is skipped entirely in
 	that case, not attempted-and-redacted.
+
+	Never waits for the API: the taxonomy match uses whatever copy of
+	/categories/ the cache holds, expired or not, and is skipped (both match
+	fields None) when it holds none — the first query after a restart.
 	"""
 	if not text or not text.strip() or _looks_identifying(text):
 		return None
 
 	tokens = _tokenize(text)
-	categories = await get_all_pages_cached("/categories/")
-	matched_slugs, unmatched_term_count = TaxonomyIndex(categories).match(tokens)
+	matched_slugs: list[str] | None = None
+	unmatched_term_count: int | None = None
+	categories = get_all_pages_if_cached("/categories/")
+	if categories is not None:
+		matched_slugs, unmatched_term_count = TaxonomyIndex(categories).match(tokens)
 
 	return QueryShape(
 		term_count=len(tokens),

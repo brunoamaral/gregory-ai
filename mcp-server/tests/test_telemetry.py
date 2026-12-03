@@ -9,8 +9,9 @@ from mcp.server.context import ServerRequestContext
 from mcp.shared.exceptions import MCPError
 from mcp_types import CLIENT_INFO_META_KEY, INTERNAL_ERROR, CallToolResult, TextContent
 
+from gregory_mcp import client as client_module
 from gregory_mcp import telemetry
-from gregory_mcp.cache import CatalogCache
+from gregory_mcp.cache import CatalogCache, get_catalog_cache
 from gregory_mcp.client import GregoryAPIError, GregoryClient
 from gregory_mcp.site_context import _current_site_id
 from gregory_mcp.telemetry import TelemetryMiddleware, _UpstreamAccumulator
@@ -330,10 +331,10 @@ _QUERY_SHAPE_CATEGORIES = [
 def _patch_categories(monkeypatch, categories=_QUERY_SHAPE_CATEGORIES):
 	import gregory_mcp.query_shape as query_shape
 
-	async def fake_get_all_pages_cached(path, params=None):
+	def fake_get_all_pages_if_cached(path, params=None):
 		return categories
 
-	monkeypatch.setattr(query_shape, "get_all_pages_cached", fake_get_all_pages_cached)
+	monkeypatch.setattr(query_shape, "get_all_pages_if_cached", fake_get_all_pages_if_cached)
 
 
 async def test_search_articles_gets_query_shape_fields(caplog, monkeypatch):
@@ -458,10 +459,10 @@ async def test_query_shape_fetch_failure_does_not_break_the_request(caplog, monk
 	annotation, not a requirement."""
 	import gregory_mcp.query_shape as query_shape
 
-	async def failing_fetch(path, params=None):
+	def failing_fetch(path, params=None):
 		raise RuntimeError("upstream unreachable")
 
-	monkeypatch.setattr(query_shape, "get_all_pages_cached", failing_fetch)
+	monkeypatch.setattr(query_shape, "get_all_pages_if_cached", failing_fetch)
 
 	async def call_next(ctx):
 		return CallToolResult(content=[], structured_content={"count": 0, "articles": []})
@@ -475,6 +476,53 @@ async def test_query_shape_fetch_failure_does_not_break_the_request(caplog, monk
 	fields = _record_fields(records[0])
 	assert fields["outcome"] == "ok"
 	assert "term_count" not in fields
+
+
+async def test_query_shape_never_holds_up_the_tool_call(mock_gregory, caplog):
+	"""The regression this guards: the taxonomy was awaited before the tool ran,
+	so a cold cache put ~20s on 40% of free-text searches, and its 16 upstream
+	calls were counted as the tool's own."""
+	release = asyncio.Event()
+	client = client_module.get_client()
+
+	async def slow_categories(path, params=None, max_pages=20):
+		telemetry.record_upstream_call(20_000)
+		await release.wait()
+		return _QUERY_SHAPE_CATEGORIES
+
+	client.get_all_pages = slow_categories
+
+	async def call_next(ctx):
+		telemetry.record_upstream_call(5)
+		# A real tool waits on the API, which is when the background refresh
+		# runs and would count its calls against this request.
+		for _ in range(5):
+			await asyncio.sleep(0)
+		return CallToolResult(content=[], structured_content={"count": 0, "articles": []})
+
+	ctx = _make_ctx(params={"name": "search_articles", "arguments": {"search": "encephalitis outcomes"}})
+
+	async def call():
+		caplog.clear()
+		await asyncio.wait_for(TelemetryMiddleware()(ctx, call_next), timeout=1)
+		(record,) = [r for r in caplog.records if r.getMessage() == "mcp_request"]
+		return _record_fields(record)
+
+	cold = await call()
+	assert get_catalog_cache()._refreshes, "the refresh must still be blocked"
+	still_cold = await call()
+	for fields in (cold, still_cold):
+		assert fields["term_count"] == 2
+		assert "matched_category_slugs" not in fields
+		assert "unmatched_term_count" not in fields
+		assert fields["upstream_calls"] == 1
+		assert "cache" not in fields
+
+	release.set()
+	await asyncio.gather(*get_catalog_cache()._refreshes.values())
+	warm = await call()
+	assert warm["matched_category_slugs"] == ["encephalitis"]
+	assert warm["unmatched_term_count"] == 1
 
 
 async def test_notifications_are_not_logged(caplog):
