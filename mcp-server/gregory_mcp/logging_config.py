@@ -213,9 +213,9 @@ def configure_logging(level: str, log_dir: str | None = None) -> None:
 	# just a distinct logger name, so it can be routed and retained
 	# separately downstream (see the plan's "separation is protection").
 	# propagate=False keeps it off the root handler above entirely: an
-	# intent event is written once, to this stream only. Retention (90-day
-	# hard delete) and actual downstream routing are deploy-side — Phase 6,
-	# same boundary as the rest of this file's rotation/retention story.
+	# intent event is written once, to this stream only. The on-disk
+	# copy below is deleted line by line at 90 days (intent_retention.py);
+	# what Docker keeps of stderr is up to its log driver.
 	intent_logger = logging.getLogger(INTENT_LOGGER_NAME)
 	intent_handler = logging.StreamHandler(sys.stderr)
 	intent_handler.setFormatter(IntentJsonFormatter())

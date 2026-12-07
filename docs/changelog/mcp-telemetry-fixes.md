@@ -23,4 +23,4 @@
 
 - Lines written before this change stay in the log files until they are removed or rotated out.
 - `list_categories` without a `search` still reads every page on a cold cache.
-- The 90-day deletion of `intent.log` is still not built.
+- The 90-day deletion of `intent.log` was added separately: see [Intent lines are deleted after 90 days](../07-mcp-server.md#intent-lines-are-deleted-after-90-days).
