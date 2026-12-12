@@ -196,18 +196,6 @@ class Command(BaseCommand):
 				self.style.ERROR(f"Error running detect_trial_references: {str(e)}")
 			)
 
-		# Prune old sent notification records (keeps last 30 days by default)
-		try:
-			self.stdout.write(
-				self.style.SUCCESS(
-					"Running prune_sent_notifications to clean up old records"
-				)
-			)
-			call_command("prune_sent_notifications", days=30)
-			self.stdout.write(
-				self.style.SUCCESS("Finished running prune_sent_notifications")
-			)
-		except Exception as e:
-			self.stderr.write(
-				self.style.ERROR(f"Error running prune_sent_notifications: {str(e)}")
-			)
+		# prune_sent_notifications is deliberately not a step. It deletes the records that
+		# stop a digest repeating itself, and a list whose lookback_days is longer than the
+		# pruning window would send the same items again. Run it by hand.
