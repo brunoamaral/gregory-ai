@@ -29,10 +29,11 @@ async def search_authors(
 	"""Search authors by name, ORCID iD, country, or subject scope.
 
 	`search`, `full_name`, `given_name`, and `family_name` are all
-	case-insensitive substring matches. `country` and `orcid` match
-	case-insensitively too, so a partial ORCID (e.g. the last 4 digits)
-	also works. This endpoint has a fixed page size (10) — page through
-	with `page` rather than requesting a larger one.
+	case-insensitive substring matches. `orcid` is a case-insensitive
+	substring too, so a partial ORCID (e.g. the last 4 digits) works.
+	`country` is a two-letter code in either case (e.g. `PT`). This endpoint
+	has a fixed page size (10) — page through with `page` rather than
+	requesting a larger one.
 
 	`sort_by=article_count` ranks authors by their article count (add
 	`subject_id` to scope which articles count); default order for it is
@@ -50,6 +51,9 @@ async def search_authors(
 	is unknown. `country` filters on the country whatever its source.
 	"""
 	clamped_page = clamp_page(page)
+	# The API matches the code exactly (`PT`, not `pt`), so normalise it here;
+	# a blank value means no filter rather than a filter that matches nothing.
+	country = (country or "").strip().upper() or None
 	params = {
 		"search": search,
 		"full_name": full_name,

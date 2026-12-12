@@ -85,6 +85,24 @@ def test_author_tool_descriptions_explain_country_source():
 		assert "likely country" in doc
 
 
+@pytest.mark.parametrize("given", ["PT", "pt", " PT ", "Pt"])
+async def test_search_authors_sends_the_country_in_upper_case(mock_gregory, given):
+	mock_gregory.set_handler(lambda request: httpx2.Response(200, json={"count": 0, "results": []}))
+
+	await search_authors(country=given)
+
+	assert mock_gregory.requests[0].url.params["country"] == "PT"
+
+
+@pytest.mark.parametrize("given", [None, "", "   "])
+async def test_search_authors_blank_country_sends_no_filter(mock_gregory, given):
+	mock_gregory.set_handler(lambda request: httpx2.Response(200, json={"count": 0, "results": []}))
+
+	await search_authors(country=given)
+
+	assert "country" not in mock_gregory.requests[0].url.params
+
+
 async def test_search_authors_subject_scope(mock_gregory):
 	mock_gregory.set_handler(lambda request: httpx2.Response(200, json={"count": 0, "results": []}))
 
