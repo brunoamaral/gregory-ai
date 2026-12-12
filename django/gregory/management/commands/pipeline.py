@@ -197,5 +197,5 @@ class Command(BaseCommand):
 			)
 
 		# prune_sent_notifications is deliberately not a step. It deletes the records that
-		# stop a digest repeating itself, and a list whose lookback_days is longer than the
-		# pruning window would send the same items again. Run it by hand.
+		# stop a digest repeating itself, so its window has to be longer than every list's
+		# lookback_days. It has its own cron line: see docs/subscriptions.md.

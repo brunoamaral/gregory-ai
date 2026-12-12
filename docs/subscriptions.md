@@ -645,6 +645,12 @@ never weaken a suppression.** Neither command ever touches
 `AuthorContactOptOut` or `SuppressionEvent` — both are permanent, by design,
 independent of this log.
 
+`SentArticleNotification` and `SentTrialNotification` are what stop an email repeating an item. `prune_sent_notifications --days N --dry-run` prunes them, by default after 30 days. The weekly digest, admin summary and trial notifications read them back as far as the list's `lookback_days` (at least 30 days), and a retrospective outreach campaign as far as its `featured_within_days`. Keep `--days` longer than all of them, or subscribers can get the same item twice. The `pipeline` command doesn't run this prune. Run it from cron, once a month:
+
+```cron
+50 3 1 * * docker exec gregory python manage.py prune_sent_notifications --days 90
+```
+
 ### Admin
 
 Both models are registered read-only (`has_add_permission` /
