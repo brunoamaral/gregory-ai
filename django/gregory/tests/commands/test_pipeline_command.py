@@ -81,6 +81,35 @@ class PipelineCommandTest(TestCase):
 		# A full detection pass, not --recent: links must follow trials that change.
 		self.assertEqual(dict(calls)["detect_patent_trial_links"], {})
 
+	def test_the_steps_after_predict_articles_run(self):
+		"""predict_articles runs for real here. It once ended in sys.exit(0), which ended
+		the pipeline too, and tests that replace every step with a mock can't see that."""
+		ran = []
+
+		def only_predict_for_real(name, *args, **kwargs):
+			ran.append(name)
+			if name == "predict_articles":
+				call_command(name, *args, stdout=StringIO(), **kwargs)
+
+		out = StringIO()
+		with patch(
+			"gregory.management.commands.pipeline.call_command",
+			side_effect=only_predict_for_real,
+		):
+			call_command("pipeline", stdout=out, stderr=StringIO())
+
+		self.assertIn("Finished running predict_articles", out.getvalue())
+		self.assertEqual(
+			ran[ran.index("predict_articles") + 1 :],
+			["refresh_article_relevance", "rebuild_lab_topics", "detect_trial_references"],
+		)
+
+	@patch("gregory.management.commands.pipeline.call_command")
+	def test_sent_notifications_are_not_pruned(self, mock_call):
+		call_command("pipeline", stdout=StringIO(), stderr=StringIO())
+		names = [c.args[0] for c in mock_call.call_args_list]
+		self.assertNotIn("prune_sent_notifications", names)
+
 	@patch("gregory.management.commands.pipeline.call_command")
 	@patch("django.apps.apps.get_model")
 	def test_pipeline_skips_org_without_orcid_credentials(

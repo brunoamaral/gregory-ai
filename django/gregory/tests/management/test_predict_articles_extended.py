@@ -320,7 +320,7 @@ class TestHandleValidation(PredictArticlesTestMixin, TestCase):
 		)
 
 		# Mock run_predictions_for to avoid needing actual models,
-		# but make it return stats and not call sys.exit
+		# but make it return stats
 		mock_run.return_value = {
 			"processed": 0,
 			"skipped": 0,
@@ -328,10 +328,7 @@ class TestHandleValidation(PredictArticlesTestMixin, TestCase):
 			"new_predictions": 0,
 		}
 
-		# Patch sys.exit so the command doesn't terminate the test runner
-		with patch("gregory.management.commands.predict_articles.sys") as mock_sys:
-			mock_sys.exit = MagicMock()
-			call_command("predict_articles", "--team=test-team")
+		call_command("predict_articles", "--team=test-team")
 
 		# run_predictions_for should only have been called for 'test-subject'
 		# (3 algorithms × 1 subject = 3 calls)

@@ -724,6 +724,7 @@ class Command(BaseCommand):
 				self.style.WARNING("\nDRY RUN: No database changes were made")
 			)
 
-		# Always exit with code 0 as per spec. Cron cannot detect failures from
-		# the exit code; check PredictionRunLog.success instead.
-		sys.exit(0)
+		# Failed runs still end normally, with exit code 0: check
+		# PredictionRunLog.success instead. Return, never sys.exit(): pipeline and
+		# add_article_by_doi run this through call_command, and SystemExit gets past
+		# their `except Exception` and ends them too.
