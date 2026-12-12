@@ -29,10 +29,11 @@ async def search_authors(
 	"""Search authors by name, ORCID iD, country, or subject scope.
 
 	`search`, `full_name`, `given_name`, and `family_name` are all
-	case-insensitive substring matches. `country` and `orcid` match
-	case-insensitively too, so a partial ORCID (e.g. the last 4 digits)
-	also works. This endpoint has a fixed page size (10) — page through
-	with `page` rather than requesting a larger one.
+	case-insensitive substring matches. `orcid` is a case-insensitive
+	substring too, so a partial ORCID (e.g. the last 4 digits) works.
+	`country` is a two-letter code in either case (e.g. `PT`). This endpoint
+	has a fixed page size (10) — page through with `page` rather than
+	requesting a larger one.
 
 	`sort_by=article_count` ranks authors by their article count (add
 	`subject_id` to scope which articles count); default order for it is
@@ -41,8 +42,18 @@ async def search_authors(
 	Each author has a `lab` ({id, name, role}, role being `head` or `member`),
 	or null when they are a collaborator, in no lab, or in a lab this site
 	can't show. Use `get_lab` for the lab itself.
+
+	Each author has a `country` and a `country_source` saying where it came
+	from: `manual` (set by an administrator) and `orcid` (the author's ORCID
+	record) are stated, not inferred; `openalex` is worked out
+	from the author's recent papers, so report it as their likely country, not a
+	certain one. `country_source` is null when there is no country or its origin
+	is unknown. `country` filters on the country whatever its source.
 	"""
 	clamped_page = clamp_page(page)
+	# The API matches the code exactly (`PT`, not `pt`), so normalise it here;
+	# a blank value means no filter rather than a filter that matches nothing.
+	country = (country or "").strip().upper() or None
 	params = {
 		"search": search,
 		"full_name": full_name,
@@ -73,6 +84,12 @@ async def get_author(author_id: int, include_coauthors: bool = False) -> dict:
 	`lab` is {id, name, role, head} (role is `head` or `member`), or null when
 	the author is a collaborator, in no lab, or in a lab this site can't show.
 	Call `get_lab` with its `id` for the members and topics.
+
+	`country_source` says where `country` came from: `manual` (set by an
+	administrator) and `orcid` (the author's ORCID record) are stated; `openalex`
+	is worked out from the author's recent papers, so report it as their likely
+	country, not a certain one. It is null when there is no country or its origin
+	is unknown.
 
 	Args:
 		author_id: The author's ID.

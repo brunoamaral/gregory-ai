@@ -669,7 +669,7 @@ Trials still carry editorial content **per organisation**, and each trial entry 
 | Articles | `GET /articles/stats/` | Same filters as `GET /articles/` | Aggregate counts over the filtered set: `total`, `by_access` (NULL folded into `unknown`), `relevant` (under `relevance_rule`, `api` by default), `retracted`, `missing_doi`, `by_subject`. Cached for `STATS_CACHE_TTL` seconds |
 | Articles | `GET /articles/search/` | `team_id` *(req)*, `subject_id` *(req)*, `title`, `summary`, `search`, `format`, `all_results`, plus every `GET /articles/` filter (`published_date_after`, `published_date_before`, `relevant`, `subjects`, …) | See [Search endpoints](#search-endpoints) below |
 | Articles | `POST /articles/search/` | Request **body** accepts the same fields as `GET /articles/search/`: `team_id`, `subject_id`, `title`, `summary`, `search`, `ordering`, `page`, `page_size`, `all_results`, plus every `GET /articles/` filter | See [GET vs POST](#get-vs-post-on-search-endpoints) |
-| Authors | `GET /authors/` | `author_id`, `full_name`, `given_name`, `family_name`, `orcid`, `country`, `sort_by`, `order`, `team_id`, `subject_id`, `subjects_any`, `category_slug`, `category_id`, `date_from`, `date_to`, `timeframe`, `include`, `page`, `page_size` | `page * page_size` above 10,000 returns 400, same as `/articles/` and `/trials/` — but there is **no** `all_results` bypass here (see [authors-api.md](authors-api.md#pagination-limits)); use `/authors/search/` for bulk/team-scoped reads |
+| Authors | `GET /authors/` | `author_id`, `full_name`, `given_name`, `family_name`, `orcid`, `country` (any source: see [Author country](#author-country)), `sort_by`, `order`, `team_id`, `subject_id`, `subjects_any`, `category_slug`, `category_id`, `date_from`, `date_to`, `timeframe`, `include`, `page`, `page_size` | `page * page_size` above 10,000 returns 400, same as `/articles/` and `/trials/` — but there is **no** `all_results` bypass here (see [authors-api.md](authors-api.md#pagination-limits)); use `/authors/search/` for bulk/team-scoped reads |
 | Authors | `GET /authors/{id}/` | `id` (path), `include` | `include=lab` adds the author's [lab](#author-lab-include) |
 | Authors | `GET /authors/search/` | `team_id` *(req)*, `subject_id` *(req)*, `full_name`, `format`, `all_results`, `include`, plus every `GET /authors/` filter (`author_id`, `orcid`, `country`, `given_name`, `family_name`) | See [Search endpoints](#search-endpoints) below |
 | Authors | `POST /authors/search/` | Request **body** accepts the same fields as `GET /authors/search/`: `team_id`, `subject_id`, `full_name`, `page`, `page_size`, `all_results`, plus every `GET /authors/` filter | See [GET vs POST](#get-vs-post-on-search-endpoints). Results are always ordered by `author_id`; this endpoint has no `ordering` support |
@@ -1122,6 +1122,19 @@ Errors: a non-integer ID or a negative `min_recent_articles` is `400`. So is `mi
 - `topics_last_changed` is the latest time a rebuild changed one of the visible links, or `null` when none has set one.
 
 The counts are stored per link and are not recomputed per site. That is why the category rule above hides a category instead of recounting it.
+
+### Author country
+
+The full author record (`GET /authors/`, `GET /authors/{id}/` and `GET /authors/search/`, with their editor copies) carries `country` and `country_source`, which says where the country came from:
+
+| `country_source` | Meaning |
+|:-----------------|:--------|
+| `manual` | Set by hand by an administrator |
+| `orcid` | The first address on the author's ORCID record |
+| `openalex` | Worked out from the countries of the institutions on the author's recent papers. Treat it as the author's likely country, not a stated one |
+| `null` | The author has no country, or the country's origin is unknown |
+
+`?country=` is an exact match on `country`, whatever its source, so a filter on it can return `openalex` countries as well as stated ones. Read `country_source` to tell them apart. The CSV from `/authors/` and `/authors/search/` has a `country_source` column, empty where the JSON gives `null`. The short author forms inside articles, categories, co-authors and labs don't carry it. OpenAlex author and work IDs, authorship rows and printed affiliations stay out of every author and article response.
 
 ### Author lab include
 

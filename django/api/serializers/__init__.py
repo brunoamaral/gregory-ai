@@ -1175,6 +1175,7 @@ class AuthorSerializer(serializers.ModelSerializer):
 	articles_count = serializers.SerializerMethodField()
 	relevant_articles_count = serializers.SerializerMethodField()
 	country = serializers.SerializerMethodField()
+	country_source = serializers.SerializerMethodField()
 	articles_list = serializers.SerializerMethodField()
 	lab = serializers.SerializerMethodField()
 
@@ -1187,6 +1188,7 @@ class AuthorSerializer(serializers.ModelSerializer):
 			"full_name",
 			"ORCID",
 			"country",
+			"country_source",
 			"biography",
 			"credit_name",
 			"orcid_keywords",
@@ -1256,6 +1258,15 @@ class AuthorSerializer(serializers.ModelSerializer):
 	def get_country(self, obj) -> Optional[str]:
 		# Return the country code or name
 		return obj.country.code if obj.country else None
+
+	@extend_schema_field(
+		serializers.ChoiceField(choices=Authors.CountrySource.choices, allow_null=True)
+	)
+	def get_country_source(self, obj):
+		"""Where ``country`` came from: ``manual`` (set by hand), ``orcid`` (the
+		author's ORCID record) or ``openalex`` (worked out from the author's recent
+		papers). ``null`` when there is no country or its origin is unknown."""
+		return obj.country_source or None
 
 	def get_articles_list(self, obj) -> str:
 		"""Absolute URL of this author's articles, on the requested host.

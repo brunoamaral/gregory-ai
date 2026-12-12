@@ -29,7 +29,7 @@ GET /authors/
 - `author_id`: A specific author
 - `full_name`, `given_name`, `family_name`: Case-insensitive substring of the name
 - `orcid`: Case-insensitive substring of the ORCID
-- `country`: Exact country code
+- `country`: Exact country code, whatever its source. `country_source` in each result says where it came from; see [Author country](03-api-and-rss-feeds.md#author-country)
 - `search`: Substring of the full name or ORCID
 
 #### Team, Subject and Category Filtering
@@ -75,6 +75,7 @@ GET /authors/?subject_id=3&sort_by=article_count
       "full_name": "Jane Smith",
       "ORCID": "0000-0000-0000-0000",
       "country": "US",
+      "country_source": "orcid",
       "articles_count": 25,
       "articles_list": "https://api.brain-regeneration.com/articles/?author_id=123"
     }
@@ -172,7 +173,8 @@ always scoped to a single team.
 - `family_name`: Author's last name
 - `full_name`: Complete name
 - `ORCID`: ORCID identifier (if available)
-- `country`: Country code
+- `country`: Country code, or `null`
+- `country_source`: Where `country` came from: `manual` (set by hand in the admin), `orcid` (the author's ORCID record) or `openalex` (worked out from the author's recent papers, so a likely country rather than a stated one). `null` when there is no country or its origin is unknown. Present on `/authors/`, `/authors/{id}/`, `/authors/search/` and the CSV exports of the two lists; the short author forms inside articles, categories and co-authors don't carry it
 - `articles_count`: Number of articles (filtered based on query parameters)
 - `articles_list`: URL to this author's articles, as
   `/articles/?author_id={id}`. Built from the host the request was made

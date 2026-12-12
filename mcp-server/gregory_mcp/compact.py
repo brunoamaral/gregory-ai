@@ -253,6 +253,7 @@ def compact_author(author: dict[str, Any]) -> dict[str, Any]:
 		"full_name": author.get("full_name"),
 		"orcid": author.get("ORCID"),
 		"country": author.get("country"),
+		"country_source": author.get("country_source"),
 		"articles_count": author.get("articles_count"),
 		"relevant_articles_count": author.get("relevant_articles_count"),
 		"lab": _compact_author_lab(author.get("lab")),

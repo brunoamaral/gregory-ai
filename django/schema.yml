@@ -1466,7 +1466,7 @@ paths:
         - **given_name** - search by author's given name (case-insensitive)
         - **family_name** - search by author's family name (case-insensitive)
         - **orcid** - filter by ORCID identifier (case-insensitive contains search)
-        - **country** - filter by country code (exact match)
+        - **country** - filter by country code (exact match, whatever the source; `country_source` in each result says whether it was set by hand, read from ORCID or worked out from the author's recent papers)
         - **sort_by** - 'article_count' (default: 'author_id')
         - **order** - 'asc' or 'desc' (default: 'desc' for article_count, 'asc' for others)
         - **team_id** - filter by team ID (required alongside category_slug/category_id; NOT required for subject_id/subjects_any)
@@ -1525,7 +1525,10 @@ paths:
         name: country
         schema:
           type: string
-        description: Exact match against the author's country code.
+        description: 'Exact match against the author''s country code, whatever its
+          source: `country_source` in the response says whether it was set by hand
+          (`manual`), read from ORCID (`orcid`) or worked out from the author''s recent
+          papers (`openalex`).'
       - in: query
         name: date_from
         schema:
@@ -1668,7 +1671,7 @@ paths:
         - **given_name** - search by author's given name (case-insensitive)
         - **family_name** - search by author's family name (case-insensitive)
         - **orcid** - filter by ORCID identifier (case-insensitive contains search)
-        - **country** - filter by country code (exact match)
+        - **country** - filter by country code (exact match, whatever the source; `country_source` in each result says whether it was set by hand, read from ORCID or worked out from the author's recent papers)
         - **sort_by** - 'article_count' (default: 'author_id')
         - **order** - 'asc' or 'desc' (default: 'desc' for article_count, 'asc' for others)
         - **team_id** - filter by team ID (required alongside category_slug/category_id; NOT required for subject_id/subjects_any)
@@ -1901,7 +1904,10 @@ paths:
         name: country
         schema:
           type: string
-        description: Exact match against the author's country code.
+        description: 'Exact match against the author''s country code, whatever its
+          source: `country_source` in the response says whether it was set by hand
+          (`manual`), read from ORCID (`orcid`) or worked out from the author''s recent
+          papers (`openalex`).'
       - in: query
         name: family_name
         schema:
@@ -2049,7 +2055,10 @@ paths:
                     ORCID iD.
                 country:
                   type: string
-                  description: Exact match against the author's country code.
+                  description: 'Exact match against the author''s country code, whatever
+                    its source: `country_source` in the response says whether it was
+                    set by hand (`manual`), read from ORCID (`orcid`) or worked out
+                    from the author''s recent papers (`openalex`).'
                 subjects_any:
                   type: array
                   items:
@@ -10310,6 +10319,12 @@ components:
           type: string
           nullable: true
           readOnly: true
+        country_source:
+          nullable: true
+          readOnly: true
+          oneOf:
+          - $ref: '#/components/schemas/CountrySourceEnum'
+          - $ref: '#/components/schemas/NullEnum'
         biography:
           type: string
           nullable: true
@@ -10363,6 +10378,7 @@ components:
       - articles_list
       - author_id
       - country
+      - country_source
       - family_name
       - given_name
       - lab
@@ -10538,6 +10554,16 @@ components:
         * `created` - created
         * `updated` - updated
         * `deleted` - deleted
+    CountrySourceEnum:
+      enum:
+      - orcid
+      - openalex
+      - manual
+      type: string
+      description: |-
+        * `orcid` - ORCID record
+        * `openalex` - OpenAlex affiliations
+        * `manual` - Set by hand
     EditorCategoryAssignmentResponse:
       type: object
       properties:
