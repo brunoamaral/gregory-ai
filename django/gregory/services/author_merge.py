@@ -17,6 +17,8 @@ The merge, per removed author:
   * fills blank survivor fields (given_name/family_name/orcid_check) from the removed author,
   * gives the survivor the strongest country in the group, with its source (manual, then
     ORCID, then unknown origin, then OpenAlex); on equal strength the survivor's own stays,
+    then derives the country again from the combined OpenAlex papers when it has none or
+    got it from OpenAlex,
   * deletes the removed author.
 
 Does NOT change ``keep.ORCID`` — callers decide the survivor's final ORCID
@@ -28,7 +30,7 @@ import logging
 
 from gregory.functions import normalize_orcid
 from gregory.models import ArticleAuthorship, Articles
-from gregory.services.author_country import take_stronger_country
+from gregory.services.author_country import recompute_author_countries, take_stronger_country
 from gregory.services.labs import merge_author_lab_rows
 from gregory.services.openalex_authorships import recompute_author_openalex_ids
 from subscriptions.models import AuthorContactOptOut, AuthorOutreach
@@ -183,7 +185,9 @@ def merge_authors(keep, remove, *, stdout=None, stats=None):
 
 	keep.save()
 	recompute_author_openalex_ids([keep.author_id])
-	keep.refresh_from_db(fields=["openalex_id"])
+	# Over the combined papers; only fills an empty country or refreshes an OpenAlex one.
+	recompute_author_countries([keep.author_id])
+	keep.refresh_from_db(fields=["openalex_id", "country", "country_source"])
 	stats["articles"] += total_transferred
 	stats["removed"] += len(remove)
 	return keep, total_transferred

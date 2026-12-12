@@ -177,12 +177,45 @@ normal.
 - `OPENALEX_API_KEY` is optional. Without it OpenAlex shares one small daily budget with
   everyone on the same IP address; the volume here (a few requests a day once caught up)
   fits it. The command never sends an email address to OpenAlex.
-- The data is used in the admin only: no API endpoint, feed or MCP tool exposes it. The
-  printed affiliation text can contain email addresses, so it is never shown outside the
-  admin.
+- The authorships, institutions and OpenAlex IDs are used in the admin only: no API endpoint,
+  feed or MCP tool exposes them. The one thing derived from them that is public is an
+  author's country (below). The printed affiliation text can contain email addresses, so it
+  is never shown outside the admin.
 
 On an install that has none of this yet: `manage.py fetch_openalex_authorships --limit 60000`.
 It stops by itself if the daily budget runs out; run it again the next day.
+
+#### Author countries from OpenAlex
+
+An author with no country gets one worked out from these authorships, and `country_source`
+is set to `openalex` (see the `country` and `country_source` rows in
+[02.1-database-tables-and-fields.md](02.1-database-tables-and-fields.md)). The rule:
+
+1. Take the author's papers, newest `published_date` first (undated last, then the highest
+   article ID).
+2. For each paper, list the countries of the author's institutions in the order OpenAlex
+   gives them, each once. Codes `django_countries` doesn't know (such as `XK`) are dropped.
+3. Skip papers left with no country, and keep the three newest of the rest.
+4. Count each country once per paper. The most frequent wins; a tie goes to the first tied
+   country met reading the papers newest first.
+
+One paper is enough, however old. When the rule finds nothing, an `openalex` country stays
+as it is.
+
+It never changes a country set by hand, taken from ORCID, or of unknown origin. It only
+fills an empty country or refreshes one it set itself. Clearing a country in the admin
+returns the author to this rule at once. It runs after every `fetch_openalex_authorships`
+run for the authors that run touched, and after every author merge for the survivor. It
+makes no OpenAlex requests and, because it writes in bulk, adds no author history rows.
+
+`recompute_author_countries` applies the rule to every author with at least one authorship
+(`--author-id N` for one, `--dry-run` to count without writing). It reports how many
+countries it filled and updated, and a second run changes nothing:
+
+```bash
+docker exec gregory python manage.py recompute_author_countries --dry-run
+docker exec gregory python manage.py recompute_author_countries
+```
 
 ### Author labs
 

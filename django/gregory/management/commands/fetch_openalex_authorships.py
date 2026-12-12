@@ -29,6 +29,7 @@ from django.utils import timezone
 
 from gregory.management.base import GregoryBaseCommand
 from gregory.models import Articles
+from gregory.services.author_country import recompute_author_countries
 from gregory.services.openalex_authorships import apply_openalex_work, recompute_author_openalex_ids
 from gregory.utils.enrichment import backoff_delta, due_filter
 from gregory.utils.openalex import (
@@ -127,6 +128,7 @@ class Command(GregoryBaseCommand):
 			fetched=0, matched=0, unmatched=0, not_found=0, unusable=0, institutions=0, failed_batches=0
 		)
 		touched = set()
+		countries = {}
 		stopped = False
 		try:
 			for start in range(0, len(pks), MAX_DOIS_PER_REQUEST):
@@ -137,6 +139,7 @@ class Command(GregoryBaseCommand):
 		finally:
 			if touched:
 				recompute_author_openalex_ids(touched)
+				countries = recompute_author_countries(touched)
 
 		self.log(
 			"OpenAlex authorships: {fetched} articles fetched, {matched} author links matched, "
@@ -146,6 +149,12 @@ class Command(GregoryBaseCommand):
 			),
 			level=1,
 		)
+		if countries:
+			self.log(
+				f"Author countries from OpenAlex: {countries['filled']} filled, "
+				f"{countries['updated']} updated.",
+				level=1,
+			)
 		self.log(f"OpenAlex cost this run: ${client.total_cost_usd:.4f}.", level=1)
 		if stopped:
 			self.log(

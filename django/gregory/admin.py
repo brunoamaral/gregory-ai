@@ -28,6 +28,7 @@ from .utils.ncbi import NcbiClient
 from .utils.pubmed_search import PUBMED_VOLUME_WARNING_PER_30_DAYS
 from .admin_filters import DateRangeFilter, SourceHealthFilter
 from .team_scope import can_edit, team_editable, user_team_ids
+from .services.author_country import recompute_author_countries
 from .services.author_merge import (
 	ConflictingOrcidError,
 	OutreachConflictError,
@@ -3907,6 +3908,23 @@ class AuthorsAdmin(admin.ModelAdmin):
 				obj.country = current["country"]
 				obj.country_source = current["country_source"]
 		super().save_model(request, obj, form, change)
+		if "country" in form.changed_data and not obj.country:
+			# Handed back to automatic: derive it straight away from the author's papers.
+			recompute_author_countries([obj.pk])
+			obj.refresh_from_db(fields=["country", "country_source"])
+			if obj.country:
+				self.message_user(
+					request,
+					f"Country cleared. It is now {obj.country.name}, worked out from the author's "
+					"OpenAlex affiliations.",
+				)
+			else:
+				self.message_user(
+					request,
+					"Country cleared. No country could be worked out from the author's "
+					"OpenAlex affiliations.",
+					level=messages.WARNING,
+				)
 
 	def get_list_select_related(self, request):
 		if request.user.is_superuser:

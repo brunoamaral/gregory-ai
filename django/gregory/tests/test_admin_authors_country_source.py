@@ -7,7 +7,7 @@ from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.urls import reverse
 
-from gregory.models import Authors
+from gregory.models import ArticleAuthorship, Articles, Authors, Institution
 
 User = get_user_model()
 Source = Authors.CountrySource
@@ -144,6 +144,40 @@ class AuthorsAdminCountrySourceTest(TestCase):
 
 		self.assertFalse(self.author.country)
 		self.assertEqual(self.author.country_source, "")
+
+	def test_clearing_the_country_derives_it_again_from_openalex(self):
+		self.set_country("US", Source.MANUAL)
+		article = Articles.objects.create(title="P", link="https://ex.org/p")
+		row = ArticleAuthorship.objects.create(
+			article=article, author=self.author, position="first", author_index=0
+		)
+		row.institutions.add(Institution.objects.create(openalex_id="I1", name="Uni", country_code="PT"))
+
+		response = self.post(country="")
+
+		self.assertEqual((self.author.country, self.author.country_source), ("PT", Source.OPENALEX))
+		follow = self.client.get(response.url)
+		self.assertContains(follow, "Country cleared. It is now Portugal")
+
+	def test_clearing_the_country_with_nothing_to_derive_leaves_it_empty(self):
+		self.set_country("US", Source.MANUAL)
+
+		response = self.post(country="")
+
+		self.assertFalse(self.author.country)
+		self.assertEqual(self.author.country_source, "")
+		self.assertContains(self.client.get(response.url), "No country could be worked out")
+
+	def test_saving_another_field_does_not_derive_a_country(self):
+		article = Articles.objects.create(title="P", link="https://ex.org/p")
+		row = ArticleAuthorship.objects.create(
+			article=article, author=self.author, position="first", author_index=0
+		)
+		row.institutions.add(Institution.objects.create(openalex_id="I1", name="Uni", country_code="PT"))
+
+		self.post(given_name="Augusta")
+
+		self.assertFalse(self.author.country)
 
 
 class CountrySourceFilterTest(TestCase):
