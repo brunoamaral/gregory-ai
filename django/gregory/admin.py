@@ -3779,6 +3779,24 @@ class AuthorArticlesInline(admin.TabularInline):
 		return False
 
 
+class CountrySourceFilter(admin.SimpleListFilter):
+	title = "country source"
+	parameter_name = "country_source"
+	UNKNOWN = "unknown"
+
+	def lookups(self, request, model_admin):
+		return [*Authors.CountrySource.choices, (self.UNKNOWN, "Unknown origin")]
+
+	def queryset(self, request, queryset):
+		value = self.value()
+		if value == self.UNKNOWN:
+			# A country with no recorded source (written by import_articles_from_api).
+			return queryset.filter(country_source="").exclude(country__isnull=True).exclude(country="")
+		if value in Authors.CountrySource.values:
+			return queryset.filter(country_source=value)
+		return queryset
+
+
 class ArticleCountFilter(admin.SimpleListFilter):
 	title = "Number of Articles"
 	parameter_name = "article_count"
@@ -3823,7 +3841,7 @@ class AuthorsAdmin(admin.ModelAdmin):
 		"country",
 		"article_count",
 	]
-	list_filter = ["country", "country_source", ArticleCountFilter]
+	list_filter = ["country", CountrySourceFilter, ArticleCountFilter]
 	inlines = [AuthorArticlesInline]
 	# openalex_id is set by fetch_openalex_authorships, name_key by Authors.save() and
 	# country_source by whichever writer sets the country (see save_model), so all three are
@@ -3864,11 +3882,30 @@ class AuthorsAdmin(admin.ModelAdmin):
 			filters += [HasLabFilter, ProbableDuplicateFilter]
 		return filters
 
+	def formfield_for_dbfield(self, db_field, request, **kwargs):
+		if db_field.name == "country":
+			# Keep the country the form was opened with in a hidden field, so that
+			# ``changed_data`` says whether this superuser edited it. Without it the form is
+			# compared with the database at save time, and a country that ORCID set while the
+			# page was open would look like an edit.
+			kwargs["show_hidden_initial"] = True
+		return super().formfield_for_dbfield(db_field, request, **kwargs)
+
 	def save_model(self, request, obj, form, change):
-		# A country typed into this form is a superuser's decision: it is marked manual and
-		# the automatic sources leave it alone. Clearing it hands the author back to them.
 		if "country" in form.changed_data:
+			# A country typed into this form is a superuser's decision: it is marked manual
+			# and the automatic sources leave it alone. Clearing it hands the author back to
+			# them.
 			obj.country_source = Authors.CountrySource.MANUAL if obj.country else ""
+		elif change:
+			# Not edited: the form has put the value it was opened with on obj, which may be
+			# out of date. Keep what the database holds now.
+			current = (
+				Authors.objects.filter(pk=obj.pk).values("country", "country_source").first()
+			)
+			if current is not None:
+				obj.country = current["country"]
+				obj.country_source = current["country_source"]
 		super().save_model(request, obj, form, change)
 
 	def get_list_select_related(self, request):
@@ -4145,9 +4182,17 @@ class AuthorsAdmin(admin.ModelAdmin):
 			)
 			return redirect(change_url)
 
-		result = apply_orcid_record_to_author(
-			author, record, change_reason_suffix="(manual recheck)"
-		)
+		try:
+			result = apply_orcid_record_to_author(
+				author, record, change_reason_suffix="(manual recheck)"
+			)
+		except Authors.DoesNotExist:
+			self.message_user(
+				request,
+				"This author no longer exists (it may have been merged or deleted).",
+				level=messages.ERROR,
+			)
+			return redirect("admin:gregory_authors_changelist")
 		if result.country_kept:
 			self.message_user(
 				request,
@@ -4159,7 +4204,7 @@ class AuthorsAdmin(admin.ModelAdmin):
 			self.message_user(
 				request, f"Refreshed {' and '.join(result.changed_fields)} from ORCID."
 			)
-		else:
+		elif not result.country_kept:
 			self.message_user(request, "No new data found on ORCID.")
 
 		return redirect(change_url)

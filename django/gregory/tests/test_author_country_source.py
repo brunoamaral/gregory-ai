@@ -350,6 +350,70 @@ class OrcidSyncCountrySourceTest(TestCase):
 		self.assertEqual(self.refreshed().country, "PT")
 		self.assertTrue(result.country_kept)
 
+	def test_a_name_changed_after_the_author_was_loaded_survives_with_its_history(self):
+		stale = Authors.objects.get(pk=self.author.pk)
+		renamed = Authors.objects.get(pk=self.author.pk)
+		renamed.given_name = "Augusta"
+		renamed.save()
+
+		apply_orcid_record_to_author(stale, {"person": {"biography": {"content": "Bio."}}})
+
+		self.assertEqual(self.refreshed().given_name, "Augusta")
+		newest = self.author.history.first()
+		self.assertEqual(newest.given_name, "Augusta")
+		self.assertEqual(newest.biography, "Bio.")
+		self.assertEqual(newest.history_change_reason, "Updated biography from ORCID API.")
+
+	def test_other_columns_edited_after_loading_are_not_written_back(self):
+		stale = Authors.objects.get(pk=self.author.pk)
+		renamed = Authors.objects.get(pk=self.author.pk)
+		renamed.given_name = "Augusta"
+		renamed.emails = ["a@example.com"]
+		renamed.save()
+		Authors.objects.filter(pk=self.author.pk).update(openalex_id="A123")
+
+		apply_orcid_record_to_author(stale, _record("GB"))
+
+		author = self.refreshed()
+		self.assertEqual(author.given_name, "Augusta")
+		self.assertEqual(author.openalex_id, "A123")
+		self.assertEqual(author.emails, ["a@example.com"])
+
+	def test_a_row_written_without_save_still_gets_its_change_reason(self):
+		# Rows written with queryset.update() can hold a stale or empty full_name.
+		Authors.objects.filter(pk=self.author.pk).update(given_name="Augusta", full_name=None)
+		stale = Authors.objects.get(pk=self.author.pk)
+
+		result = apply_orcid_record_to_author(stale, _record("GB"))
+
+		self.assertEqual(result.changed_fields, ["country"])
+		self.assertEqual(
+			self.author.history.first().history_change_reason, "Updated country from ORCID API."
+		)
+
+	def test_an_author_deleted_after_loading_raises_and_is_not_recreated(self):
+		stale = Authors.objects.get(pk=self.author.pk)
+		Authors.objects.filter(pk=self.author.pk).delete()
+
+		with self.assertRaises(Authors.DoesNotExist):
+			apply_orcid_record_to_author(stale, _record("GB"))
+
+		self.assertFalse(Authors.objects.filter(pk=self.author.pk).exists())
+
+	def test_an_author_deleted_between_the_refresh_and_the_save_is_not_recreated(self):
+		real_refresh = Authors.refresh_from_db
+
+		def refresh_then_delete(instance, *args, **kwargs):
+			real_refresh(instance, *args, **kwargs)
+			Authors.objects.filter(pk=instance.pk).delete()
+
+		with patch.object(Authors, "refresh_from_db", refresh_then_delete):
+			with self.assertRaises(Authors.DoesNotExist):
+				apply_orcid_record_to_author(self.author, _record("GB"))
+
+		self.assertFalse(Authors.objects.filter(pk=self.author.pk).exists())
+		self.assertFalse(Authors.history.filter(author_id=self.author.pk, history_type="~").exists())
+
 
 class UpdateOrcidConflictTest(TestCase):
 	def setUp(self):
@@ -387,6 +451,71 @@ class UpdateOrcidConflictTest(TestCase):
 		self.author.refresh_from_db()
 		self.assertEqual((self.author.country, self.author.country_source), ("PT", Source.MANUAL))
 		self.assertIsNotNone(self.author.orcid_check)
+
+	@patch(
+		"gregory.management.commands.update_orcid.get_orcid_credentials",
+		return_value=("id", "secret"),
+	)
+	@patch("gregory.management.commands.update_orcid.orcid.PublicAPI")
+	def test_409_adds_no_history_row_and_keeps_the_current_values(self, mock_api, _creds):
+		def locked(*args, **kwargs):
+			Authors.objects.filter(pk=self.author.pk).update(
+				country="PT", country_source=Source.MANUAL, given_name="Augusta"
+			)
+			response = MagicMock(status_code=409)
+			response.json.return_value = {"error-code": 9018}
+			raise requests.exceptions.HTTPError(response=response)
+
+		api = MagicMock()
+		api.get_search_token_from_orcid.return_value = "tok"
+		api.read_record_public.side_effect = locked
+		mock_api.return_value = api
+		before = Authors.history.filter(author_id=self.author.pk).count()
+
+		call_command(
+			"update_orcid", organization=self.org.slug, stdout=StringIO(), stderr=StringIO()
+		)
+
+		self.author.refresh_from_db()
+		self.assertEqual(Authors.history.filter(author_id=self.author.pk).count(), before)
+		self.assertEqual(self.author.given_name, "Augusta")
+		self.assertIsNotNone(self.author.orcid_check)
+
+	@patch(
+		"gregory.management.commands.update_orcid.get_orcid_credentials",
+		return_value=("id", "secret"),
+	)
+	@patch("gregory.management.commands.update_orcid.orcid.PublicAPI")
+	def test_an_author_deleted_during_the_run_is_skipped_and_the_next_is_processed(
+		self, mock_api, _creds
+	):
+		other = Authors.objects.create(
+			given_name="Grace", family_name="Hopper", ORCID="0000-0002-1825-0097"
+		)
+		article = Articles.objects.create(title="B", link="https://example.com/b")
+		article.teams.add(Team.objects.get(slug="orcid-team"))
+		article.authors.add(other)
+
+		def read(orcid_number, *args, **kwargs):
+			if orcid_number == "0000-0001-2345-6789":
+				# Merged away while the run was going.
+				Authors.objects.filter(pk=self.author.pk).delete()
+			return _record("GB")
+
+		api = MagicMock()
+		api.get_search_token_from_orcid.return_value = "tok"
+		api.read_record_public.side_effect = read
+		mock_api.return_value = api
+		out, err = StringIO(), StringIO()
+
+		call_command("update_orcid", organization=self.org.slug, stdout=out, stderr=err)
+
+		other.refresh_from_db()
+		self.assertEqual((other.country, other.country_source), ("GB", Source.ORCID))
+		self.assertFalse(Authors.objects.filter(pk=self.author.pk).exists())
+		self.assertIn("no longer exists", err.getvalue())
+		self.assertIn("Authors deleted during the run: 1", out.getvalue())
+		self.assertNotIn("Failed updates: 1", out.getvalue())
 
 
 class MergeCountrySourceTest(TestCase):

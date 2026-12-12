@@ -8,10 +8,30 @@ Authors admin's per-author "Recheck ORCID" button (single-author refresh).
 from dataclasses import dataclass, field
 from typing import List, Optional
 
+from django.db import DatabaseError, transaction
 from django.utils import timezone
 from simple_history.utils import update_change_reason
 
 from gregory.models import Authors
+
+
+# The columns apply_orcid_record_to_author may write.
+SYNCED_FIELDS = [
+	# save() recomputes it from the names; a row written without save() can hold a stale one.
+	"full_name",
+	"country",
+	"country_source",
+	"orcid_check",
+	"biography",
+	"credit_name",
+	"emails",
+	"orcid_keywords",
+	"external_ids",
+	"researcher_urls",
+	"current_affiliation",
+	"orcid_claimed",
+	"orcid_verified_email",
+]
 
 
 @dataclass
@@ -119,11 +139,15 @@ def apply_orcid_record_to_author(author, record, change_reason_suffix=""):
 
 	A country a superuser set by hand is never replaced: ``result.country_kept`` says when
 	ORCID disagreed. Any other country is replaced and marked as coming from ORCID.
+
+	Raises ``Authors.DoesNotExist`` when the author was deleted (for instance merged) after
+	the caller loaded it. The row is never re-created.
 	"""
 	# The caller may have held this author in memory for a while (``update_orcid`` loads up to
-	# 1,000 and calls the API for each), and save() writes every column: take the country as
-	# it is now, so an edit made in the meantime isn't written back over.
-	author.refresh_from_db(fields=["country", "country_source"])
+	# 1,000 and calls the API for each): take every column as it is now, so that nothing
+	# edited in the meantime is written back over, and so that the history row of this save
+	# is a snapshot of the current row. Raises DoesNotExist for a deleted author.
+	author.refresh_from_db()
 
 	person = record.get("person", {}) or {}
 	activities_summary = record.get("activities-summary", {}) or {}
@@ -184,7 +208,17 @@ def apply_orcid_record_to_author(author, record, change_reason_suffix=""):
 	if orcid_verified_email is not None:
 		author.orcid_verified_email = orcid_verified_email
 
-	author.save()
+	# Only what the sync sets: everything else stays as it is in the database.
+	try:
+		# A savepoint of its own: a failed UPDATE would otherwise poison a caller's transaction.
+		with transaction.atomic():
+			author.save(update_fields=SYNCED_FIELDS)
+	except DatabaseError:
+		# Django raises this when an UPDATE with update_fields matched no row: the author was
+		# deleted after the refresh above. Anything else is a real error.
+		if Authors.objects.filter(pk=author.pk).exists():
+			raise
+		raise Authors.DoesNotExist(f"Author {author.pk} no longer exists.") from None
 
 	result = OrcidSyncResult(
 		has_address=bool(addresses),

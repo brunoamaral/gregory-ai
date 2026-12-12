@@ -25,19 +25,30 @@ class AuthorsAdminCountrySourceTest(TestCase):
 	def set_country(self, country, source):
 		Authors.objects.filter(pk=self.author.pk).update(country=country, country_source=source)
 
-	def post(self, url=None, **changes):
-		url = url or self.url
-		response = self.client.get(url)
+	def open_form(self, url=None):
+		"""The data a browser would post back from the form as it is now."""
+		response = self.client.get(url or self.url)
+		form = response.context["adminform"].form
 		data = {
 			k: v
-			for k, v in response.context["adminform"].form.initial.items()
+			for k, v in form.initial.items()
 			if v is not None and not isinstance(v, list)
 		}
+		# The hidden copy of the country the form was opened with.
+		data["initial-country"] = str(form.initial.get("country") or "")
+		data["country"] = data["initial-country"]
 		for formset in response.context["inline_admin_formsets"]:
 			mgmt = formset.formset.management_form
 			for name, field in mgmt.fields.items():
 				data[f"{mgmt.prefix}-{name}"] = mgmt.initial.get(name, field.initial) or 0
-		data.update(changes)
+		return data
+
+	def post(self, url=None, **changes):
+		return self.submit(self.open_form(url), url=url, **changes)
+
+	def submit(self, data, url=None, **changes):
+		url = url or self.url
+		data = {**data, **changes}
 		response = self.client.post(url, data)
 		self.assertEqual(response.status_code, 302, getattr(response.context, "get", lambda *_: None)("errors"))
 		self.author.refresh_from_db()
@@ -103,3 +114,75 @@ class AuthorsAdminCountrySourceTest(TestCase):
 
 		author = Authors.objects.get(given_name="Plain", family_name="Author")
 		self.assertEqual((author.country, author.country_source), ("", ""))
+
+	def test_a_country_set_while_the_form_was_open_is_not_pinned_as_manual(self):
+		self.set_country("US", Source.ORCID)
+		data = self.open_form()
+		# The ORCID sync changes the country while the page is open.
+		self.set_country("GB", Source.ORCID)
+
+		self.submit(data, given_name="Augusta")
+
+		self.assertEqual(self.author.given_name, "Augusta")
+		self.assertEqual((self.author.country, self.author.country_source), ("GB", Source.ORCID))
+
+	def test_a_real_edit_wins_over_a_country_set_while_the_form_was_open(self):
+		self.set_country("US", Source.ORCID)
+		data = self.open_form()
+		self.set_country("GB", Source.ORCID)
+
+		self.submit(data, country="PT")
+
+		self.assertEqual((self.author.country, self.author.country_source), ("PT", Source.MANUAL))
+
+	def test_clearing_wins_over_a_country_set_while_the_form_was_open(self):
+		self.set_country("US", Source.ORCID)
+		data = self.open_form()
+		self.set_country("GB", Source.ORCID)
+
+		self.submit(data, country="")
+
+		self.assertFalse(self.author.country)
+		self.assertEqual(self.author.country_source, "")
+
+
+class CountrySourceFilterTest(TestCase):
+	def setUp(self):
+		self.superuser = User.objects.create_superuser(
+			username="admin", email="admin@example.com", password="pw"
+		)
+		self.client.force_login(self.superuser)
+		make = lambda name, country, source: Authors.objects.filter(
+			pk=Authors.objects.create(given_name=name, family_name="Filter").pk
+		).update(country=country, country_source=source)
+		for name, country, source in [
+			("manual", "PT", "manual"),
+			("orcid", "PT", "orcid"),
+			("openalex", "PT", "openalex"),
+			("unknown", "PT", ""),
+			("null", None, ""),
+			("blank", "", ""),
+		]:
+			make(name, country, source)
+
+	def names(self, value=None):
+		params = {"country_source": value} if value else {}
+		response = self.client.get(reverse("admin:gregory_authors_changelist"), params)
+		self.assertEqual(response.status_code, 200)
+		return sorted(a.given_name for a in response.context["cl"].result_list)
+
+	def test_every_option(self):
+		self.assertEqual(self.names("manual"), ["manual"])
+		self.assertEqual(self.names("orcid"), ["orcid"])
+		self.assertEqual(self.names("openalex"), ["openalex"])
+		self.assertEqual(self.names("unknown"), ["unknown"])
+
+	def test_no_choice_shows_everyone(self):
+		self.assertEqual(
+			self.names(), ["blank", "manual", "null", "openalex", "orcid", "unknown"]
+		)
+
+	def test_the_filter_lists_the_unknown_origin_option(self):
+		response = self.client.get(reverse("admin:gregory_authors_changelist"))
+
+		self.assertContains(response, "Unknown origin")
