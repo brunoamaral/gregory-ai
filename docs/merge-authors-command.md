@@ -98,7 +98,7 @@ python manage.py merge_authors 0000-0000-0000-1234 --keep-author 42 --force
    - **Priority 3**: Earliest created (lowest ID)
 3. **Transfer articles**: Moves all article associations from duplicate authors to the target author
 4. **Upgrade ORCID**: If keeping an author with `http://`, upgrades to `https://` if available
-5. **Preserve data**: Updates the target author with any missing information from duplicates
+5. **Preserve data**: Updates the target author with any missing information from duplicates. The country is the exception to "missing": the target takes the strongest country in the group together with its `country_source` (set by hand, then from ORCID, then of unknown origin, then derived from OpenAlex). When two countries are equally strong the target's own stays.
 6. **Move OpenAlex authorships**: The removed authors' `ArticleAuthorship` rows (author position and institutions on each article, see [02-sources-and-articles.md](02-sources-and-articles.md#author-positions-and-institutions-openalex)) move to the target author. Where the target already has a row on the same article, the target's row stays and the other is dropped. The target's `openalex_id` is then recomputed.
 7. **Carry lab rows**: A manual lab membership (see the `Lab` and `LabMembership` tables in [02.1-database-tables-and-fields.md](02.1-database-tables-and-fields.md#lab)) wins over a computed one; when both are manual the target's stays. A lab headed by a removed author passes to the target, who becomes its head; when both head labs, the removed author's lab is merged into the target's (its members move over and are marked manual).
 8. **Clean up**: Deletes the duplicate author records
@@ -192,7 +192,8 @@ Once confirmed, the merge:
 - transfers every article from the other authors onto the one kept (a few set-based queries on the `articles_authors` table), along with their OpenAlex authorship rows (the kept author's row wins on an article both have) and recomputes the kept author's `openalex_id`,
 - carries lab memberships and labs across (a manual membership wins over a computed one, a lab headed by a removed author passes to the kept author or merges into theirs),
 - moves the removed authors' author-outreach rows and contact opt-outs onto the kept author, and unions their `emails` into the kept author's (in order, case-insensitive),
-- fills any blank `given_name`, `family_name`, `country`, or `orcid_check` field on the kept author from the others,
+- fills any blank `given_name`, `family_name`, or `orcid_check` field on the kept author from the others,
+- gives the kept author the strongest country in the group, with its source: set by hand, then from ORCID, then of unknown origin, then derived from OpenAlex. On equal strength the kept author's own country stays,
 - stores the kept author's ORCID as the shared bare ID (no URL prefix),
 - permanently deletes the other authors.
 

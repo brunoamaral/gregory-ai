@@ -74,6 +74,103 @@ class AuthorsRecheckOrcidViewTest(TestCase):
 		self.assertEqual(self.author.country, "GB")
 		self.assertEqual(self.author.biography, "Bio text.")
 
+	@patch(
+		"subscriptions.management.commands.utils.get_credentials.get_orcid_credentials",
+		return_value=("id", "secret"),
+	)
+	@patch("orcid.PublicAPI")
+	def test_post_keeps_a_country_set_by_hand_and_says_so(self, mock_public_api, mock_get_creds):
+		Authors.objects.filter(pk=self.author.pk).update(
+			country="PT", country_source=Authors.CountrySource.MANUAL
+		)
+		self.client.force_login(self.superuser)
+		instance = MagicMock()
+		instance.get_search_token_from_orcid.return_value = "tok"
+		instance.read_record_public.return_value = {
+			"person": {"addresses": {"address": [{"country": {"value": "GB"}}]}}
+		}
+		mock_public_api.return_value = instance
+
+		response = self.client.post(self.url, follow=True)
+
+		self.author.refresh_from_db()
+		self.assertEqual(self.author.country, "PT")
+		self.assertEqual(self.author.country_source, Authors.CountrySource.MANUAL)
+		self.assertContains(response, "the one set by hand was kept")
+
+	@patch(
+		"subscriptions.management.commands.utils.get_credentials.get_orcid_credentials",
+		return_value=("id", "secret"),
+	)
+	@patch("orcid.PublicAPI")
+	def test_kept_manual_country_with_nothing_else_new_does_not_also_say_no_new_data(
+		self, mock_public_api, mock_get_creds
+	):
+		Authors.objects.filter(pk=self.author.pk).update(
+			country="PT", country_source=Authors.CountrySource.MANUAL
+		)
+		self.client.force_login(self.superuser)
+		instance = MagicMock()
+		instance.get_search_token_from_orcid.return_value = "tok"
+		instance.read_record_public.return_value = {
+			"person": {"addresses": {"address": [{"country": {"value": "GB"}}]}}
+		}
+		mock_public_api.return_value = instance
+
+		response = self.client.post(self.url, follow=True)
+
+		self.assertContains(response, "the one set by hand was kept")
+		self.assertNotContains(response, "No new data found on ORCID")
+
+	@patch(
+		"subscriptions.management.commands.utils.get_credentials.get_orcid_credentials",
+		return_value=("id", "secret"),
+	)
+	@patch("orcid.PublicAPI")
+	def test_nothing_new_still_says_so(self, mock_public_api, mock_get_creds):
+		self.client.force_login(self.superuser)
+		instance = MagicMock()
+		instance.get_search_token_from_orcid.return_value = "tok"
+		instance.read_record_public.return_value = {"person": {}}
+		mock_public_api.return_value = instance
+
+		response = self.client.post(self.url, follow=True)
+
+		self.assertContains(response, "No new data found on ORCID")
+
+	@patch(
+		"subscriptions.management.commands.utils.get_credentials.get_orcid_credentials",
+		return_value=("id", "secret"),
+	)
+	@patch("orcid.PublicAPI")
+	def test_an_author_deleted_during_the_recheck_gives_an_error_and_the_changelist(
+		self, mock_public_api, mock_get_creds
+	):
+		self.client.force_login(self.superuser)
+		author_pk = self.author.pk
+
+		def read(*args, **kwargs):
+			Authors.objects.filter(pk=author_pk).delete()
+			return {"person": {}}
+
+		instance = MagicMock()
+		instance.get_search_token_from_orcid.return_value = "tok"
+		instance.read_record_public.side_effect = read
+		mock_public_api.return_value = instance
+
+		response = self.client.post(self.url, follow=True)
+
+		self.assertRedirects(response, reverse("admin:gregory_authors_changelist"))
+		self.assertContains(response, "no longer exists")
+		self.assertFalse(Authors.objects.filter(pk=author_pk).exists())
+
+	def test_confirmation_page_mentions_the_manual_country_rule(self):
+		self.client.force_login(self.superuser)
+
+		response = self.client.get(self.url)
+
+		self.assertContains(response, "set by hand")
+
 	def test_anonymous_user_cannot_trigger_recheck(self):
 		response = self.client.post(self.url)
 

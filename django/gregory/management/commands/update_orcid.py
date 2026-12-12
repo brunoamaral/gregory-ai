@@ -73,6 +73,7 @@ class Command(BaseCommand):
 		error_count = 0
 		no_address_count = 0
 		no_biography_count = 0
+		deleted_count = 0
 
 		verbosity = kwargs.get("verbosity", 1)
 		for author in authors:
@@ -104,6 +105,15 @@ class Command(BaseCommand):
 						)
 					no_biography_count += 1
 
+			except Authors.DoesNotExist:
+				# Deleted (or merged into another author) since the list was loaded.
+				self.stderr.write(
+					self.style.WARNING(
+						f"[{org_slug}] Skipping author {author.pk}: no longer exists."
+					)
+				)
+				deleted_count += 1
+				continue
 			except requests.exceptions.HTTPError as e:
 				if (
 					hasattr(e, "response")
@@ -129,8 +139,11 @@ class Command(BaseCommand):
 							f"Suppressing for 30 days."
 						)
 					)
-					author.orcid_check = timezone.now()
-					author.save()
+					# Only the check date, written straight to the row: the author was loaded
+					# a while ago, so saving it would write back columns someone has edited
+					# since and add a history row with the old values. A deleted author is
+					# left alone.
+					Authors.objects.filter(pk=author.pk).update(orcid_check=timezone.now())
 				else:
 					self.stderr.write(
 						self.style.ERROR(
@@ -158,3 +171,4 @@ class Command(BaseCommand):
 			f"[{org_slug}] Authors with no biography: {no_biography_count}"
 		)
 		self.stdout.write(f"[{org_slug}] Failed updates: {error_count}")
+		self.stdout.write(f"[{org_slug}] Authors deleted during the run: {deleted_count}")

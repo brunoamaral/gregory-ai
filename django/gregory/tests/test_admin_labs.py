@@ -10,7 +10,7 @@ from django.db import connection
 from django.urls import reverse
 from organizations.models import Organization, OrganizationUser
 
-from gregory.admin import ArticleAdmin, AuthorsAdmin
+from gregory.admin import ArticleAdmin, AuthorsAdmin, HasLabFilter, ProbableDuplicateFilter
 from gregory.models import (
 	ArticleAuthorship,
 	Articles,
@@ -164,7 +164,9 @@ class PermissionTests(LabAdminCase):
 		self.assertNotIn("lab_display", model_admin.get_list_display(request))
 		self.assertNotIn("assign_selected_authors_to_lab", model_admin.get_actions(request))
 		self.assertNotIn("remove_selected_authors_from_lab", model_admin.get_actions(request))
-		self.assertEqual(len(model_admin.get_list_filter(request)), 2)
+		filters = model_admin.get_list_filter(request)
+		self.assertNotIn(HasLabFilter, filters)
+		self.assertNotIn(ProbableDuplicateFilter, filters)
 
 	def test_a_forged_author_action_post_by_an_editor_writes_nothing(self):
 		self.login(self._editor())
