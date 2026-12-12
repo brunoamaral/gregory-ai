@@ -63,7 +63,7 @@ class Command(GregoryBaseCommand):
 			self.log(
 				f"{prefix}{min(start + BATCH_SIZE, len(ids))}/{len(ids)} authors checked, "
 				f"{total['filled']} filled, {total['updated']} updated so far.",
-				level=2,
+				level=1,
 			)
 		self.log(
 			f"{prefix}{len(ids)} authors checked: {total['filled']} countries filled, "

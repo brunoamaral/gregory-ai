@@ -185,6 +185,8 @@ class RecomputeAuthorCountriesTest(PapersMixin, TestCase):
 		self.assertEqual(self.state(author), ("ES", Source.OPENALEX))
 
 	def test_the_listed_order_of_institutions_settles_a_tie_within_a_paper(self):
+		# PT's institution is created first, so only the listed order puts ES ahead.
+		self.institution("PT")
 		author = self.author()
 		self.paper(author, ["ES", "PT"])
 
@@ -247,9 +249,12 @@ class RecomputeAuthorCountriesTest(PapersMixin, TestCase):
 			self.paper(author, ["PT"])
 
 		with patch("gregory.services.author_country.BATCH_SIZE", 2):
-			result = recompute_author_countries([a.pk for a in authors])
+			with CaptureQueriesContext(connection) as queries:
+				result = recompute_author_countries([a.pk for a in authors])
 
 		self.assertEqual(result["filled"], 3)
+		updates = [q for q in queries if q["sql"].startswith('UPDATE "authors"')]
+		self.assertEqual(len(updates), 2)
 
 
 class RecomputeCommandTest(PapersMixin, TestCase):
@@ -302,6 +307,17 @@ class RecomputeCommandTest(PapersMixin, TestCase):
 		self.assertIn("keeps country US (manual)", out)
 		self.assertEqual(self.state(author), ("US", Source.MANUAL))
 
+	def test_orcid_and_unknown_origin_countries_are_reported_as_kept(self):
+		orcid = self.author("Orcid", country="US", source=Source.ORCID)
+		unknown = self.author("Unknown", country="US", source="")
+		for author in (orcid, unknown):
+			self.paper(author, ["PT"])
+
+		self.assertIn("keeps country US (orcid)", self.run_command("--author-id", str(orcid.pk)))
+		self.assertIn(
+			"keeps country US (unknown origin)", self.run_command("--author-id", str(unknown.pk))
+		)
+
 	def test_a_second_run_changes_nothing(self):
 		author = self.author()
 		self.paper(author, ["PT"])
@@ -321,6 +337,8 @@ class MergeRecomputeTest(PapersMixin, TestCase):
 
 		merge_authors(keep, [gone])
 
+		# The object merge_authors was given already carries the recomputed values.
+		self.assertEqual((keep.country.code, keep.country_source), ("ES", Source.OPENALEX))
 		self.assertEqual(self.state(keep), ("ES", Source.OPENALEX))
 
 	def test_an_orcid_country_from_the_removed_author_beats_a_derived_one(self):

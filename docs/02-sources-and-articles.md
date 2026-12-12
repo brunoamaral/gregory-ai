@@ -207,6 +207,7 @@ fills an empty country or refreshes one it set itself. Clearing a country in the
 returns the author to this rule at once. It runs after every `fetch_openalex_authorships`
 run for the authors that run touched, and after every author merge for the survivor. It
 makes no OpenAlex requests and, because it writes in bulk, adds no author history rows.
+A change to an institution's country at OpenAlex reaches only the authors on the articles that run fetched; the rest follow at the next `recompute_author_countries`.
 
 `recompute_author_countries` applies the rule to every author with at least one authorship
 (`--author-id N` for one, `--dry-run` to count without writing). It reports how many

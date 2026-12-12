@@ -3900,9 +3900,13 @@ class AuthorsAdmin(admin.ModelAdmin):
 			obj.country_source = Authors.CountrySource.MANUAL if obj.country else ""
 		elif change:
 			# Not edited: the form has put the value it was opened with on obj, which may be
-			# out of date. Keep what the database holds now.
+			# out of date. Keep what the database holds now. The row is locked so that a batch
+			# of derived countries that is writing it has committed before this is read.
 			current = (
-				Authors.objects.filter(pk=obj.pk).values("country", "country_source").first()
+				Authors.objects.select_for_update()
+				.filter(pk=obj.pk)
+				.values("country", "country_source")
+				.first()
 			)
 			if current is not None:
 				obj.country = current["country"]
