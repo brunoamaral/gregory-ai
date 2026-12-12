@@ -41,6 +41,13 @@ async def search_authors(
 	Each author has a `lab` ({id, name, role}, role being `head` or `member`),
 	or null when they are a collaborator, in no lab, or in a lab this site
 	can't show. Use `get_lab` for the lab itself.
+
+	Each author has a `country` and a `country_source` saying where it came
+	from: `manual` (set by an administrator) and `orcid` (the author's ORCID
+	record) are stated, not inferred; `openalex` is worked out
+	from the author's recent papers, so report it as their likely country, not a
+	certain one. `country_source` is null when there is no country or its origin
+	is unknown. `country` filters on the country whatever its source.
 	"""
 	clamped_page = clamp_page(page)
 	params = {
@@ -73,6 +80,12 @@ async def get_author(author_id: int, include_coauthors: bool = False) -> dict:
 	`lab` is {id, name, role, head} (role is `head` or `member`), or null when
 	the author is a collaborator, in no lab, or in a lab this site can't show.
 	Call `get_lab` with its `id` for the members and topics.
+
+	`country_source` says where `country` came from: `manual` (set by an
+	administrator) and `orcid` (the author's ORCID record) are stated; `openalex`
+	is worked out from the author's recent papers, so report it as their likely
+	country, not a certain one. It is null when there is no country or its origin
+	is unknown.
 
 	Args:
 		author_id: The author's ID.

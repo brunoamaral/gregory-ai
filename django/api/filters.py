@@ -1889,7 +1889,12 @@ class AuthorFilter(filters.FilterSet):
 		field_name="country",
 		lookup_expr="exact",
 		label="Country",
-		help_text="Exact match against the author's country code.",
+		help_text=(
+			"Exact match against the author's country code, whatever its source: "
+			"`country_source` in the response says whether it was set by hand "
+			"(`manual`), read from ORCID (`orcid`) or worked out from the author's "
+			"recent papers (`openalex`)."
+		),
 	)
 
 	subjects_any = filters.BaseInFilter(

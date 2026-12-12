@@ -38,6 +38,53 @@ async def test_search_authors(mock_gregory):
 	assert "articles_list" not in author
 
 
+@pytest.mark.parametrize("source", ["manual", "orcid", "openalex", None])
+async def test_search_authors_results_carry_the_country_source(mock_gregory, source):
+	mock_gregory.set_handler(
+		lambda request: httpx2.Response(
+			200,
+			json={"count": 1, "results": [{"author_id": 5, "country": "PT", "country_source": source}]},
+		)
+	)
+
+	result = await search_authors()
+
+	assert result["authors"][0]["country"] == "PT"
+	assert result["authors"][0]["country_source"] == source
+
+
+async def test_search_authors_country_source_is_none_on_an_older_api(mock_gregory):
+	"""An API that predates the field sends no key: the compact form says None."""
+	mock_gregory.set_handler(
+		lambda request: httpx2.Response(200, json={"count": 1, "results": [{"author_id": 5, "country": "PT"}]})
+	)
+
+	result = await search_authors()
+
+	assert result["authors"][0]["country_source"] is None
+
+
+async def test_get_author_passes_the_country_source_through(mock_gregory):
+	mock_gregory.set_handler(
+		lambda request: httpx2.Response(
+			200, json={"author_id": 5, "country": "DE", "country_source": "openalex"}
+		)
+	)
+
+	result = await get_author(5)
+
+	assert result["country_source"] == "openalex"
+
+
+def test_author_tool_descriptions_explain_country_source():
+	for tool in (search_authors, get_author):
+		doc = " ".join(tool.__doc__.split())
+		assert "country_source" in doc
+		for value in ("manual", "orcid", "openalex"):
+			assert value in doc, (tool.__name__, value)
+		assert "likely country" in doc
+
+
 async def test_search_authors_subject_scope(mock_gregory):
 	mock_gregory.set_handler(lambda request: httpx2.Response(200, json={"count": 0, "results": []}))
 

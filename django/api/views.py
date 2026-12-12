@@ -4597,7 +4597,7 @@ class AuthorsViewSet(viewsets.ReadOnlyModelViewSet):
 	- **given_name** - search by author's given name (case-insensitive)
 	- **family_name** - search by author's family name (case-insensitive)
 	- **orcid** - filter by ORCID identifier (case-insensitive contains search)
-	- **country** - filter by country code (exact match)
+	- **country** - filter by country code (exact match, whatever the source; `country_source` in each result says whether it was set by hand, read from ORCID or worked out from the author's recent papers)
 	- **sort_by** - 'article_count' (default: 'author_id')
 	- **order** - 'asc' or 'desc' (default: 'desc' for article_count, 'asc' for others)
 	- **team_id** - filter by team ID (required alongside category_slug/category_id; NOT required for subject_id/subjects_any)
