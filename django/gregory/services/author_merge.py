@@ -14,8 +14,9 @@ The merge, per removed author:
     the removed author heads passes to the survivor, or merges into the survivor's own),
   * moves author-outreach rows and contact opt-outs onto the survivor,
   * unions the removed author's ``emails`` into the survivor's (case-insensitive, in order),
-  * fills blank survivor fields (given_name/family_name/country/orcid_check)
-    from the removed author,
+  * fills blank survivor fields (given_name/family_name/orcid_check) from the removed author,
+  * gives the survivor the strongest country in the group, with its source (manual, then
+    ORCID, then unknown origin, then OpenAlex); on equal strength the survivor's own stays,
   * deletes the removed author.
 
 Does NOT change ``keep.ORCID`` — callers decide the survivor's final ORCID
@@ -27,6 +28,7 @@ import logging
 
 from gregory.functions import normalize_orcid
 from gregory.models import ArticleAuthorship, Articles
+from gregory.services.author_country import take_stronger_country
 from gregory.services.labs import merge_author_lab_rows
 from gregory.services.openalex_authorships import recompute_author_openalex_ids
 from subscriptions.models import AuthorContactOptOut, AuthorOutreach
@@ -168,8 +170,7 @@ def merge_authors(keep, remove, *, stdout=None, stats=None):
 			keep.given_name = author.given_name
 		if not keep.family_name and author.family_name:
 			keep.family_name = author.family_name
-		if not keep.country and author.country:
-			keep.country = author.country
+		take_stronger_country(keep, author)
 		if not keep.orcid_check and author.orcid_check:
 			keep.orcid_check = author.orcid_check
 

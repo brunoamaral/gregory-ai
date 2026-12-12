@@ -153,9 +153,15 @@ class Command(BaseCommand):
 							"given_name": author_data.get("given_name"),
 							"family_name": author_data.get("family_name"),
 							"ORCID": author_data.get("ORCID"),
-							"country": author_data.get("country"),
 						},
 					)
+					# A country from here only fills a gap. It never replaces or erases one,
+					# and its origin is unknown, so the source stays empty.
+					country = author_data.get("country")
+					if country and not author.country:
+						author.country = country
+						author.country_source = ""
+						author.save(update_fields=["country", "country_source"])
 					article.authors.add(author)
 
 				# Sources (the API returns a list of source names)

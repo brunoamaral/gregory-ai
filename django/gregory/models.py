@@ -49,6 +49,21 @@ class Authors(models.Model):
 	)
 	ORCID = models.CharField(blank=True, null=True, max_length=150, unique=True)
 	country = CountryField(blank=True, null=True)  # New field
+
+	class CountrySource(models.TextChoices):
+		ORCID = "orcid", "ORCID record"
+		OPENALEX = "openalex", "OpenAlex affiliations"
+		MANUAL = "manual", "Set by hand"
+
+	country_source = models.CharField(
+		max_length=10,
+		choices=CountrySource.choices,
+		blank=True,
+		default="",
+		editable=False,
+		help_text="Where country came from. The OpenAlex step only fills empty countries and "
+				  "updates ones it set itself. Empty with a country set: origin unknown.",
+	)
 	biography = models.TextField(blank=True, null=True)
 	orcid_check = models.DateTimeField(blank=True, null=True)
 	credit_name = models.CharField(

@@ -130,7 +130,9 @@ class Command(BaseCommand):
 						)
 					)
 					author.orcid_check = timezone.now()
-					author.save()
+					# Only the check date: the author was loaded a while ago, and a full
+					# save would write back any column someone has edited since.
+					author.save(update_fields=["orcid_check"])
 				else:
 					self.stderr.write(
 						self.style.ERROR(

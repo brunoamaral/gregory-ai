@@ -74,6 +74,37 @@ class AuthorsRecheckOrcidViewTest(TestCase):
 		self.assertEqual(self.author.country, "GB")
 		self.assertEqual(self.author.biography, "Bio text.")
 
+	@patch(
+		"subscriptions.management.commands.utils.get_credentials.get_orcid_credentials",
+		return_value=("id", "secret"),
+	)
+	@patch("orcid.PublicAPI")
+	def test_post_keeps_a_country_set_by_hand_and_says_so(self, mock_public_api, mock_get_creds):
+		Authors.objects.filter(pk=self.author.pk).update(
+			country="PT", country_source=Authors.CountrySource.MANUAL
+		)
+		self.client.force_login(self.superuser)
+		instance = MagicMock()
+		instance.get_search_token_from_orcid.return_value = "tok"
+		instance.read_record_public.return_value = {
+			"person": {"addresses": {"address": [{"country": {"value": "GB"}}]}}
+		}
+		mock_public_api.return_value = instance
+
+		response = self.client.post(self.url, follow=True)
+
+		self.author.refresh_from_db()
+		self.assertEqual(self.author.country, "PT")
+		self.assertEqual(self.author.country_source, Authors.CountrySource.MANUAL)
+		self.assertContains(response, "the one set by hand was kept")
+
+	def test_confirmation_page_mentions_the_manual_country_rule(self):
+		self.client.force_login(self.superuser)
+
+		response = self.client.get(self.url)
+
+		self.assertContains(response, "set by hand")
+
 	def test_anonymous_user_cannot_trigger_recheck(self):
 		response = self.client.post(self.url)
 

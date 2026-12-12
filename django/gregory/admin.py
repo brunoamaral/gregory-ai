@@ -3823,11 +3823,18 @@ class AuthorsAdmin(admin.ModelAdmin):
 		"country",
 		"article_count",
 	]
-	list_filter = ["country", ArticleCountFilter]
+	list_filter = ["country", "country_source", ArticleCountFilter]
 	inlines = [AuthorArticlesInline]
-	# openalex_id is set by fetch_openalex_authorships and name_key by Authors.save(), so both
-	# are shown but never edited here.
-	readonly_fields = ["biography", "recheck_orcid_button", "openalex_id", "name_key"]
+	# openalex_id is set by fetch_openalex_authorships, name_key by Authors.save() and
+	# country_source by whichever writer sets the country (see save_model), so all three are
+	# shown but never edited here.
+	readonly_fields = [
+		"biography",
+		"recheck_orcid_button",
+		"openalex_id",
+		"name_key",
+		"country_source",
+	]
 	actions = [
 		"merge_selected_authors",
 		"assign_selected_authors_to_lab",
@@ -3856,6 +3863,13 @@ class AuthorsAdmin(admin.ModelAdmin):
 		if request.user.is_superuser:
 			filters += [HasLabFilter, ProbableDuplicateFilter]
 		return filters
+
+	def save_model(self, request, obj, form, change):
+		# A country typed into this form is a superuser's decision: it is marked manual and
+		# the automatic sources leave it alone. Clearing it hands the author back to them.
+		if "country" in form.changed_data:
+			obj.country_source = Authors.CountrySource.MANUAL if obj.country else ""
+		super().save_model(request, obj, form, change)
 
 	def get_list_select_related(self, request):
 		if request.user.is_superuser:
@@ -4134,6 +4148,13 @@ class AuthorsAdmin(admin.ModelAdmin):
 		result = apply_orcid_record_to_author(
 			author, record, change_reason_suffix="(manual recheck)"
 		)
+		if result.country_kept:
+			self.message_user(
+				request,
+				"ORCID lists a different country, but the one set by hand was kept. "
+				"Clear the country on this page to let ORCID set it again.",
+				level=messages.WARNING,
+			)
 		if result.changed_fields:
 			self.message_user(
 				request, f"Refreshed {' and '.join(result.changed_fields)} from ORCID."

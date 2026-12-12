@@ -11,6 +11,8 @@ from typing import List, Optional
 from django.utils import timezone
 from simple_history.utils import update_change_reason
 
+from gregory.models import Authors
+
 
 @dataclass
 class OrcidSyncResult:
@@ -19,6 +21,8 @@ class OrcidSyncResult:
 	has_biography: bool = False
 	has_keywords: bool = False
 	has_affiliation: bool = False
+	# ORCID has a country that differs from the one a superuser set by hand, which was kept.
+	country_kept: bool = False
 
 
 def _parse_date_tuple(date_obj):
@@ -112,7 +116,15 @@ def apply_orcid_record_to_author(author, record, change_reason_suffix=""):
 	"""
 	Update ``author``'s fields from an ORCID API ``record``, save it, and
 	record a simple_history change reason if anything changed.
+
+	A country a superuser set by hand is never replaced: ``result.country_kept`` says when
+	ORCID disagreed. Any other country is replaced and marked as coming from ORCID.
 	"""
+	# The caller may have held this author in memory for a while (``update_orcid`` loads up to
+	# 1,000 and calls the API for each), and save() writes every column: take the country as
+	# it is now, so an edit made in the meantime isn't written back over.
+	author.refresh_from_db(fields=["country", "country_source"])
+
 	person = record.get("person", {}) or {}
 	activities_summary = record.get("activities-summary", {}) or {}
 	history = record.get("history", {}) or {}
@@ -143,8 +155,16 @@ def apply_orcid_record_to_author(author, record, change_reason_suffix=""):
 
 	author.orcid_check = timezone.now()
 
-	if addresses:
-		author.country = addresses[0].get("country", {}).get("value")
+	country_kept = False
+	orcid_country = (
+		((addresses[0].get("country") or {}).get("value") if addresses else None) or None
+	)
+	if orcid_country:
+		if author.country and author.country_source == Authors.CountrySource.MANUAL:
+			country_kept = str(author.country or "") != orcid_country
+		else:
+			author.country = orcid_country
+			author.country_source = Authors.CountrySource.ORCID
 	if biography_content:
 		author.biography = biography_content
 	if credit_name:
@@ -171,6 +191,7 @@ def apply_orcid_record_to_author(author, record, change_reason_suffix=""):
 		has_biography=bool(biography_content),
 		has_keywords=bool(keywords),
 		has_affiliation=bool(current_affiliation),
+		country_kept=country_kept,
 	)
 
 	field_labels = {
