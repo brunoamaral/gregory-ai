@@ -219,6 +219,14 @@ ORCID_CLIENT_SECRET=
 25 */12 * * * /usr/bin/flock -n /tmp/pipeline /usr/bin/docker exec gregory python manage.py pipeline
 ```
 
+`--skip` leaves steps out, by command name: repeat it or separate names with commas. `get_takeaways` and `predict_articles` load machine learning models that need several GB of memory, so on a small server (1 GB of RAM) the kernel kills the pipeline when it reaches them, and no later step runs. Leave them out there:
+
+```cron
+25 */12 * * * /usr/bin/flock -n /tmp/pipeline /usr/bin/docker exec gregory python manage.py pipeline --skip get_takeaways,predict_articles
+```
+
+Articles then get no takeaways and no AI relevance scores. An unknown name stops the pipeline before any step runs, and the error lists the step names.
+
 To keep API access logs under control, schedule the API log pruning command with one retention policy.
 
 ```cron
