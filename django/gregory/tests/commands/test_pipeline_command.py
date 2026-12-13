@@ -199,3 +199,71 @@ class PipelineCommandTest(TestCase):
 		self.assertEqual(len(detect_calls), 1)
 		self.assertEqual(detect_calls[0].args, ("detect_trial_references",))
 		self.assertEqual(detect_calls[0].kwargs, {})
+
+
+class PipelineSkipTest(TestCase):
+	"""--skip leaves steps out, e.g. the model-loading ones on a server without the memory."""
+
+	def _run(self, *args):
+		out = StringIO()
+		with patch("gregory.management.commands.pipeline.call_command") as mock_call, patch(
+			"django.apps.apps.get_model"
+		) as mock_get_model:
+			org = MagicMock()
+			org.slug = "test-org"
+			org.credentials.orcid_client_id = "id"
+			org.credentials.orcid_client_secret = "secret"
+			mock_get_model.return_value.objects.all.return_value.order_by.return_value = [org]
+			call_command("pipeline", *args, stdout=out, stderr=StringIO())
+		return [c.args[0] for c in mock_call.call_args_list], out.getvalue()
+
+	def test_skipped_steps_do_not_run_and_the_rest_do(self):
+		names, out = self._run("--skip", "get_takeaways,predict_articles")
+		self.assertNotIn("get_takeaways", names)
+		self.assertNotIn("predict_articles", names)
+		self.assertIn("Skipping command: get_takeaways (--skip)", out)
+		self.assertIn("Skipping command: predict_articles (--skip)", out)
+		# Every other step still runs, in order.
+		self.assertEqual(
+			names[names.index("detect_patent_trial_links") :],
+			[
+				"detect_patent_trial_links",
+				"update_orcid",
+				"refresh_article_relevance",
+				"rebuild_lab_topics",
+				"detect_trial_references",
+			],
+		)
+		self.assertIn("feedreader_articles", names)
+
+	def test_skip_can_be_repeated_and_covers_every_later_step(self):
+		later = [
+			"update_orcid",
+			"predict_articles",
+			"refresh_article_relevance",
+			"rebuild_lab_topics",
+			"detect_trial_references",
+		]
+		args = []
+		for name in later:
+			args += ["--skip", name]
+		names, _ = self._run(*args)
+		for name in later:
+			self.assertNotIn(name, names)
+		self.assertIn("get_takeaways", names)
+
+	def test_without_skip_every_step_runs(self):
+		names, out = self._run()
+		self.assertIn("get_takeaways", names)
+		self.assertIn("predict_articles", names)
+		self.assertNotIn("(--skip)", out)
+
+	def test_an_unknown_step_stops_the_pipeline_before_anything_runs(self):
+		from django.core.management.base import CommandError
+
+		with patch("gregory.management.commands.pipeline.call_command") as mock_call:
+			with self.assertRaisesMessage(CommandError, "Unknown step for --skip: get_takeaway"):
+				call_command(
+					"pipeline", "--skip", "get_takeaway", stdout=StringIO(), stderr=StringIO()
+				)
+		mock_call.assert_not_called()

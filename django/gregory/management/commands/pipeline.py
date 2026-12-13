@@ -1,5 +1,14 @@
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 from django.core.management import call_command
+
+# Steps that run after the standard list, in this order. --skip accepts these names too.
+LATER_STEPS = (
+	"update_orcid",
+	"predict_articles",
+	"refresh_article_relevance",
+	"rebuild_lab_topics",
+	"detect_trial_references",
+)
 
 
 class Command(BaseCommand):
@@ -19,6 +28,18 @@ class Command(BaseCommand):
 			"--full-category-rebuild",
 			action="store_true",
 			help="Run rebuild_categories over all content instead of the incremental window",
+		)
+		parser.add_argument(
+			"--skip",
+			action="append",
+			default=[],
+			metavar="STEP[,STEP...]",
+			help=(
+				"Leave out a step, by its command name. Repeat the option or separate names "
+				"with commas, e.g. --skip get_takeaways,predict_articles on a server without "
+				"the memory to load their models. An unknown name stops the pipeline before "
+				"any step runs."
+			),
 		)
 
 	def handle(self, *args, **options):
@@ -100,8 +121,24 @@ class Command(BaseCommand):
 			),  # 8. Get takeaways (50 > ~30 new articles/run, so the queue drains)
 		]
 
+		steps = [cmd for cmd, _ in commands_to_run] + list(LATER_STEPS)
+		skip = {
+			name.strip()
+			for value in options.get("skip") or []
+			for name in value.split(",")
+			if name.strip()
+		}
+		unknown = sorted(skip - set(steps))
+		if unknown:
+			raise CommandError(
+				f"Unknown step for --skip: {', '.join(unknown)}. "
+				f"Steps: {', '.join(steps)}"
+			)
+
 		# First run all the standard commands
 		for cmd, kwargs in commands_to_run:
+			if self._skipped(cmd, skip):
+				continue
 			try:
 				self.stdout.write(self.style.SUCCESS(f"Running command: {cmd}"))
 				call_command(cmd, **kwargs)
@@ -116,86 +153,97 @@ class Command(BaseCommand):
 		from django.apps import apps
 		from gregory.models import OrganizationCredentials
 
-		Organization = apps.get_model("organizations", "Organization")
-		for org in Organization.objects.all().order_by("slug"):
-			try:
-				creds = org.credentials
-			except OrganizationCredentials.DoesNotExist:
-				creds = None
-			if not creds or not creds.orcid_client_id or not creds.orcid_client_secret:
-				self.stdout.write(
-					self.style.WARNING(
-						f'Skipping update_orcid for organisation "{org.slug}": no ORCID credentials configured.'
+		if not self._skipped("update_orcid", skip):
+			Organization = apps.get_model("organizations", "Organization")
+			for org in Organization.objects.all().order_by("slug"):
+				try:
+					creds = org.credentials
+				except OrganizationCredentials.DoesNotExist:
+					creds = None
+				if not creds or not creds.orcid_client_id or not creds.orcid_client_secret:
+					self.stdout.write(
+						self.style.WARNING(
+							f'Skipping update_orcid for organisation "{org.slug}": no ORCID credentials configured.'
+						)
 					)
-				)
-				continue
-			try:
-				self.stdout.write(
-					self.style.SUCCESS(
-						f"Running update_orcid for organisation: {org.slug}"
+					continue
+				try:
+					self.stdout.write(
+						self.style.SUCCESS(
+							f"Running update_orcid for organisation: {org.slug}"
+						)
 					)
-				)
-				call_command("update_orcid", organization=org.slug)
-			except Exception as e:
-				self.stderr.write(
-					self.style.ERROR(f"Error running update_orcid for {org.slug}: {e}")
-				)
+					call_command("update_orcid", organization=org.slug)
+				except Exception as e:
+					self.stderr.write(
+						self.style.ERROR(f"Error running update_orcid for {org.slug}: {e}")
+					)
 
 		# Now run predict_articles with the --all-teams flag
-		try:
-			self.stdout.write(
-				self.style.SUCCESS("Running predict_articles with --all-teams flag")
-			)
-			call_command("predict_articles", all_teams=True)
-			self.stdout.write(
-				self.style.SUCCESS(
-					"Finished running predict_articles with --all-teams flag"
+		if not self._skipped("predict_articles", skip):
+			try:
+				self.stdout.write(
+					self.style.SUCCESS("Running predict_articles with --all-teams flag")
 				)
-			)
-		except Exception as e:
-			self.stderr.write(
-				self.style.ERROR(f"Error running predict_articles: {str(e)}")
-			)
+				call_command("predict_articles", all_teams=True)
+				self.stdout.write(
+					self.style.SUCCESS(
+						"Finished running predict_articles with --all-teams flag"
+					)
+				)
+			except Exception as e:
+				self.stderr.write(
+					self.style.ERROR(f"Error running predict_articles: {str(e)}")
+				)
 
 		# Refresh the denormalized relevant flag (predict_articles bulk_creates
 		# MLPredictions, which fires no signals, so a full pass is required here)
-		try:
-			self.stdout.write(
-				self.style.SUCCESS("Running refresh_article_relevance")
-			)
-			call_command("refresh_article_relevance")
-			self.stdout.write(
-				self.style.SUCCESS("Finished running refresh_article_relevance")
-			)
-		except Exception as e:
-			self.stderr.write(
-				self.style.ERROR(f"Error running refresh_article_relevance: {str(e)}")
-			)
+		if not self._skipped("refresh_article_relevance", skip):
+			try:
+				self.stdout.write(
+					self.style.SUCCESS("Running refresh_article_relevance")
+				)
+				call_command("refresh_article_relevance")
+				self.stdout.write(
+					self.style.SUCCESS("Finished running refresh_article_relevance")
+				)
+			except Exception as e:
+				self.stderr.write(
+					self.style.ERROR(f"Error running refresh_article_relevance: {str(e)}")
+				)
 
 		# Link labs to subjects and categories. This reads memberships, category assignments and
 		# relevance, so it follows the steps that settle all three.
-		try:
-			self.stdout.write(self.style.SUCCESS("Running rebuild_lab_topics"))
-			call_command("rebuild_lab_topics")
-			self.stdout.write(self.style.SUCCESS("Finished running rebuild_lab_topics"))
-		except Exception as e:
-			self.stderr.write(
-				self.style.ERROR(f"Error running rebuild_lab_topics: {str(e)}")
-			)
+		if not self._skipped("rebuild_lab_topics", skip):
+			try:
+				self.stdout.write(self.style.SUCCESS("Running rebuild_lab_topics"))
+				call_command("rebuild_lab_topics")
+				self.stdout.write(self.style.SUCCESS("Finished running rebuild_lab_topics"))
+			except Exception as e:
+				self.stderr.write(
+					self.style.ERROR(f"Error running rebuild_lab_topics: {str(e)}")
+				)
 
 		# Run detect_trial_references over every article: links must follow
 		# trials that change after their articles were found.
-		try:
-			self.stdout.write(self.style.SUCCESS("Running detect_trial_references"))
-			call_command("detect_trial_references")
-			self.stdout.write(
-				self.style.SUCCESS("Finished running detect_trial_references")
-			)
-		except Exception as e:
-			self.stderr.write(
-				self.style.ERROR(f"Error running detect_trial_references: {str(e)}")
-			)
+		if not self._skipped("detect_trial_references", skip):
+			try:
+				self.stdout.write(self.style.SUCCESS("Running detect_trial_references"))
+				call_command("detect_trial_references")
+				self.stdout.write(
+					self.style.SUCCESS("Finished running detect_trial_references")
+				)
+			except Exception as e:
+				self.stderr.write(
+					self.style.ERROR(f"Error running detect_trial_references: {str(e)}")
+				)
 
 		# prune_sent_notifications is deliberately not a step. It deletes the records that
 		# stop a digest repeating itself, so its window has to be longer than every list's
 		# lookback_days. It has its own cron line: see docs/subscriptions.md.
+
+	def _skipped(self, name, skip):
+		if name not in skip:
+			return False
+		self.stdout.write(self.style.WARNING(f"Skipping command: {name} (--skip)"))
+		return True
