@@ -22,6 +22,7 @@ from gregory.models import (
 	Articles,
 	Authors,
 	Lab,
+	Patents,
 	Sources,
 	Sponsor,
 	Subject,
@@ -79,13 +80,24 @@ class BackfillBase(TestCase):
 			Articles.objects.filter(pk=art.pk).update(discovery_date=discovered)
 		return art
 
+	def dated(self, history_model, filters, when, **extra):
+		"""Set the history_date of the matching historical rows."""
+		history_model.objects.filter(**filters).update(history_date=when, **extra)
+
+	def report(self, *args):
+		with tempfile.TemporaryDirectory() as tmp:
+			path = os.path.join(tmp, "report.csv")
+			run("--report", path, *args)
+			with open(path, newline="") as handle:
+				return {row["id"]: row for row in csv.DictReader(handle)}
+
 	def baseline(self):
 		"""Link tracking began at T0: one article, linked to a throwaway source."""
 		other = Sources.objects.create(
 			team=self.team, name="Base", link="https://bf.test/base", source_for="articles"
 		)
 		self.blank(Sources, other.pk)
-		return self.article("baseline", sources=[other], history_at=T0)
+		return self.article("baseline", sources=[other], subjects=[self.subject], history_at=T0)
 
 
 class SourceRulesTest(BackfillBase):
@@ -127,8 +139,9 @@ class SourceRulesTest(BackfillBase):
 		run("--apply", "--model", "Sources")
 
 		created, estimated, _ = state(Sources, src.pk)
-		# Discovery is after tracking began, so the fallback is capped at T0.
-		self.assertEqual(created, T0)
+		# An old link: the source existed by the snapshot, so the fallback (discovery
+		# after tracking began) is capped at that snapshot's date.
+		self.assertEqual(created, T0 + timedelta(hours=2))
 		self.assertTrue(estimated)
 
 	def test_fallback_uses_an_earlier_discovery_date_as_is(self):
@@ -219,23 +232,44 @@ class OtherModelRulesTest(BackfillBase):
 		self._set_sponsor_migration_time(None)
 		sponsor = Sponsor.objects.create(name="Spons", slug="spons")
 		bare = Sponsor.objects.create(name="Spons2", slug="spons2")
+		first = Sponsor.objects.create(name="First", slug="first")
 		Sponsor.objects.all().update(created_at=None, updated_at=None)
-		trial = Trials.objects.create(title="t", link="https://bf.test/t")
-		# Tracking starts at T0 with no sponsor; a later row names the sponsor.
-		Trials.history.filter(trial_id=trial.pk).update(history_date=T0)
-		later = Trials.history.get(trial_id=trial.pk)
-		later.pk = None
-		later.history_id = None
-		later.history_type = "~"
-		later.history_date = T0 + 7 * DAY
-		later.primary_sponsor_normalized_id = sponsor.pk
-		later.save()
+		# Tracking of sponsors starts at T0, when one trial first names a sponsor.
+		self.trial_naming("base", first, T0)
+		# A later trial is created and gets its sponsor afterwards.
+		self.trial_naming("later", sponsor, T0 + 7 * DAY, created_at=T0 + 6 * DAY)
 
 		run("--apply", "--model", "Sponsor")
 
 		self.assertEqual(state(Sponsor, sponsor.pk)[:2], (T0 + 7 * DAY, True))
-		# With no migration row to fall back on, a sponsor no trial names has no evidence.
+		# The sponsor that opened tracking is an old link; with no migration row it has
+		# no fallback, so it has no evidence, and neither has a sponsor no trial names.
+		self.assertIsNone(state(Sponsor, first.pk)[0])
 		self.assertIsNone(state(Sponsor, bare.pk)[0])
+
+	def trial_naming(self, title, sponsor, when, created_at=None):
+		"""A trial whose history first shows `sponsor` at `when`.
+
+		With created_at the trial is created then without the sponsor, and a later
+		snapshot at `when` names it.
+		"""
+		trial = Trials.objects.create(title=title, link=f"https://bf.test/t/{title}")
+		row = Trials.history.get(trial_id=trial.pk)
+		if created_at is None:
+			row.history_date = when
+			row.primary_sponsor_normalized_id = sponsor.pk
+			row.save()
+			return trial
+		row.history_date = created_at
+		row.save()
+		named = Trials.history.get(history_id=row.history_id)
+		named.pk = None
+		named.history_id = None
+		named.history_type = "~"
+		named.history_date = when
+		named.primary_sponsor_normalized_id = sponsor.pk
+		named.save()
+		return trial
 
 	def _set_sponsor_migration_time(self, applied):
 		recorder = MigrationRecorder(connection)
@@ -281,6 +315,182 @@ class OtherModelRulesTest(BackfillBase):
 		Team.objects.filter(pk=lonely.pk).update(created_at=None)
 		run("--apply", "--model", "Team")
 		self.assertIsNone(state(Team, lonely.pk)[0])
+
+
+class LinkAgeTest(BackfillBase):
+	"""A snapshot of a link is not the moment the link was made."""
+
+	def trial(self, title, *, sources=(), created=None, linked=None, discovered=None):
+		trial = Trials.objects.create(title=title, link=f"https://bf.test/t/{title}")
+		if sources:
+			trial.sources.set(sources)
+		if created is not None:
+			self.dated(Trials.history.model, {"trial_id": trial.pk, "history_type": "+"}, created)
+		if linked is not None:
+			self.dated(Trials.history.model, {"trial_id": trial.pk, "history_type": "~"}, linked)
+		if discovered is not None:
+			Trials.objects.filter(pk=trial.pk).update(discovery_date=discovered)
+		return trial
+
+	def test_an_article_created_before_tracking_and_saved_after_gives_an_old_link(self):
+		self.baseline()
+		src = self.source()
+		self.blank(Sources, src.pk)
+		# The article is from long before tracking; its first snapshot with the
+		# link comes from a save at T0 + 5 days.
+		art = self.article("old", sources=[src], discovered=T0 - 100 * DAY)
+		self.dated(Articles.history.model, {"article_id": art.pk, "history_type": "+"}, T0 - 100 * DAY)
+		self.dated(Articles.history.model, {"article_id": art.pk, "history_type": "~"}, T0 + 5 * DAY)
+
+		rows = self.report("--model", "Sources")
+		run("--apply", "--model", "Sources")
+
+		row = rows[str(src.pk)]
+		self.assertEqual(row["rule"], "fallback")
+		self.assertEqual(row["candidate_link_history"], "")
+		self.assertEqual(row["bound"], (T0 + 5 * DAY).isoformat())
+		created, estimated, _ = state(Sources, src.pk)
+		self.assertEqual(created, T0 - 100 * DAY)
+		self.assertTrue(estimated)
+
+	def test_an_old_link_alone_never_becomes_a_date(self):
+		"""The bound alone is never written as a date."""
+		self.baseline()
+		src = self.source()
+		self.blank(Sources, src.pk)
+		art = self.article("old", sources=[src])
+		self.dated(Articles.history.model, {"article_id": art.pk, "history_type": "+"}, T0 - 100 * DAY)
+		self.dated(Articles.history.model, {"article_id": art.pk, "history_type": "~"}, T0 + 5 * DAY)
+		# Nothing left to give a fallback: drop the link, keep its snapshot.
+		Articles.sources.through.objects.filter(sources_id=src.pk).delete()
+
+		run("--apply", "--model", "Sources")
+
+		self.assertEqual(state(Sources, src.pk), (None, False, None))
+
+	def test_an_old_link_in_one_table_and_a_later_new_link_in_another_gives_the_capped_fallback(self):
+		self.baseline()
+		other = Sources.objects.create(
+			team=self.team, name="TBase", link="https://bf.test/tbase", source_for="trials"
+		)
+		self.blank(Sources, other.pk)
+		# Trial link tracking starts at T0 too.
+		self.trial("base", sources=[other], created=T0, linked=T0)
+
+		src = self.source()
+		self.blank(Sources, src.pk)
+		# Articles: an old link, seen at tracking start. Discovered later than that.
+		self.article("seen-at-start", sources=[src], history_at=T0, discovered=T0 + 30 * DAY)
+		# Trials: a new link, 20 days later. It must not win over the old link.
+		self.trial("late", sources=[src], created=T0 + 20 * DAY, linked=T0 + 20 * DAY)
+
+		rows = self.report("--model", "Sources")
+		run("--apply", "--model", "Sources")
+
+		row = rows[str(src.pk)]
+		self.assertEqual(row["candidate_link_history"], (T0 + 20 * DAY).isoformat())
+		self.assertEqual(row["link_skipped"], "link_after_bound")
+		self.assertEqual(row["rule"], "fallback")
+		created, estimated, _ = state(Sources, src.pk)
+		self.assertEqual(created, T0)
+		self.assertTrue(estimated)
+
+	def test_the_earliest_new_link_wins(self):
+		self.baseline()
+		src = self.source()
+		self.blank(Sources, src.pk)
+		# Two articles created with the source, on day 10 and on day 3.
+		self.article("later", sources=[src], history_at=T0 + 10 * DAY)
+		self.article("earlier", sources=[src], history_at=T0 + 3 * DAY)
+
+		run("--apply", "--model", "Sources")
+
+		self.assertEqual(state(Sources, src.pk)[:2], (T0 + 3 * DAY, True))
+
+	def test_a_source_with_links_today_but_no_snapshot_existed_by_tracking_start(self):
+		self.baseline()
+		src = self.source()
+		self.blank(Sources, src.pk)
+		# Linked without history (as a bulk write would): nothing in the snapshots.
+		art = self.article("quiet", discovered=T0 + 40 * DAY)
+		Articles.sources.through.objects.create(articles_id=art.pk, sources_id=src.pk)
+
+		run("--apply", "--model", "Sources")
+
+		self.assertEqual(state(Sources, src.pk)[:2], (T0, True))
+
+	def test_a_patents_only_source_is_capped_by_the_patents_table(self):
+		self.baseline()  # articles are tracked from T0
+		base = Sources.objects.create(
+			team=self.team, name="PBase", link="https://bf.test/pbase", source_for="patents"
+		)
+		epo = Sources.objects.create(
+			team=self.team, name="EPO", link="https://bf.test/epo", source_for="patents"
+		)
+		self.blank(Sources, base.pk)
+		self.blank(Sources, epo.pk)
+		# Patent link tracking starts only 60 days later.
+		for number, source in enumerate((base, epo)):
+			patent = Patents.objects.create(family_id=f"bf-{number}", title=f"p{number}")
+			patent.sources.add(source)
+			self.dated(Patents.history.model, {"patent_id": patent.pk}, T0 + 60 * DAY)
+
+		run("--apply", "--model", "Sources")
+
+		# The cap comes from the patents table (T0 + 60 days), not the articles table (T0).
+		self.assertEqual(state(Sources, epo.pk)[:2], (T0 + 60 * DAY, True))
+
+	def test_a_subject_in_use_before_tracking_is_not_dated_by_a_bulk_save(self):
+		"""Old subject, link snapshot taken when an old trial was first saved."""
+		self.baseline()
+		old = Subject.objects.create(team=self.team, subject_name="Old", subject_slug="old")
+		self.blank(Subject, old.pk)
+		self.article("early", subjects=[old], history_at=T0, discovered=T0 - 300 * DAY)
+		trial = Trials.objects.create(title="old trial", link="https://bf.test/ot")
+		trial.subjects.add(old)
+		Trials.objects.filter(pk=trial.pk).update(discovery_date=T0 - 200 * DAY)
+		self.dated(Trials.history.model, {"trial_id": trial.pk, "history_type": "+"}, T0 - 200 * DAY)
+		self.dated(Trials.history.model, {"trial_id": trial.pk, "history_type": "~"}, T0 + 15 * DAY)
+
+		run("--apply", "--model", "Subject")
+
+		created, estimated, _ = state(Subject, old.pk)
+		self.assertEqual(created, T0 - 300 * DAY)
+		self.assertTrue(estimated)
+
+	def test_a_source_naming_a_subject_counts_as_a_link_with_the_source_as_parent(self):
+		self.baseline()
+		subject = Subject.objects.create(team=self.team, subject_name="Viasrc", subject_slug="viasrc")
+		self.blank(Subject, subject.pk)
+		# Source history starts at T0, then a source is created later, naming the subject.
+		first = self.source("SrcBase")
+		self.dated(Sources.history.model, {"source_id": first.pk}, T0)
+		later = Sources.objects.create(
+			team=self.team, subject=subject, name="SrcLater", link="https://bf.test/later", source_for="articles"
+		)
+		self.dated(Sources.history.model, {"source_id": later.pk}, T0 + 12 * DAY)
+
+		run("--apply", "--model", "Subject")
+
+		self.assertEqual(state(Subject, subject.pk)[:2], (T0 + 12 * DAY, True))
+
+
+class InactiveTeamTest(BackfillBase):
+	def test_a_soft_deleted_team_is_filled_too(self):
+		team = Team.objects.create(organization=self.org, name="Gone", slug="gone")
+		src = Sources.objects.create(team=team, name="G", link="https://bf.test/g", source_for="articles")
+		Sources.history.filter(source_id=src.pk).update(history_date=T0 + 8 * DAY)
+		Sources.objects.filter(pk=src.pk).update(created_at=None, updated_at=None)
+		team.delete()  # soft delete
+		self.assertFalse(Team.objects.filter(pk=team.pk).exists())
+		Team.all_objects.filter(pk=team.pk).update(created_at=None, updated_at=None)
+
+		rows = self.report("--model", "Team")
+		run("--apply", "--model", "Team")
+
+		self.assertIn(str(team.pk), rows)
+		stored = Team.all_objects.values_list("created_at", "created_at_estimated").get(pk=team.pk)
+		self.assertEqual(stored, (T0 + 8 * DAY, True))
 
 
 class CommandBehaviourTest(BackfillBase):
