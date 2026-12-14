@@ -353,6 +353,28 @@ class LinkAgeTest(BackfillBase):
 		self.assertEqual(created, T0 - 100 * DAY)
 		self.assertTrue(estimated)
 
+	def test_an_untouched_old_link_bounds_a_target_that_also_has_a_new_link(self):
+		"""Never-snapshotted links are checked per link, not per target."""
+		self.baseline()
+		src = self.source()
+		self.blank(Sources, src.pk)
+		# Linked long before tracking and never saved since: no snapshot at all.
+		old = self.article("untouched", sources=[src], discovered=T0 - 100 * DAY)
+		Articles.history.model.objects.filter(article_id=old.pk).delete()
+		# A new article, created with the link well after tracking began.
+		self.article("new", sources=[src], history_at=T0 + 20 * DAY, discovered=T0 + 20 * DAY)
+
+		rows = self.report("--model", "Sources")
+		run("--apply", "--model", "Sources")
+
+		row = rows[str(src.pk)]
+		self.assertEqual(row["rule"], "fallback")
+		self.assertEqual(row["link_skipped"], "link_after_bound")
+		self.assertEqual(row["bound"], T0.isoformat())
+		created, estimated, _ = state(Sources, src.pk)
+		self.assertEqual(created, T0 - 100 * DAY)
+		self.assertTrue(estimated)
+
 	def test_an_old_link_alone_never_becomes_a_date(self):
 		"""The bound alone is never written as a date."""
 		self.baseline()

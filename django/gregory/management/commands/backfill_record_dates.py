@@ -228,7 +228,7 @@ class Command(BaseCommand):
 		parent_history,
 		parent_pk,
 		start,
-		current_targets,
+		current_pairs,
 	):
 		"""Fold one link table into `evidence`. Four grouped queries, never one per row.
 
@@ -237,8 +237,8 @@ class Command(BaseCommand):
 		queryset, keyed by parent_pk, with `history_type` and `history_date`. For a
 		table that is its own parent (a trial naming a sponsor, an assignment naming
 		a category) it is the same queryset as rows.
-		start: the table's tracking start. current_targets: targets that have a link
-		today, from the live through table.
+		start: the table's tracking start. current_pairs: the (parent, target) links
+		that exist today, from the live table.
 		"""
 		if start is None:
 			return
@@ -255,7 +255,7 @@ class Command(BaseCommand):
 
 		seen = set()
 		for parent, target, date in first_seen:
-			seen.add(target)
+			seen.add((parent, target))
 			created_with_link = plus.get(parent) == date
 			earlier = after_start.get(parent)
 			earlier_row = earlier is not None and earlier < date
@@ -263,8 +263,11 @@ class Command(BaseCommand):
 				evidence.add_new(target, date)
 			else:
 				evidence.add_bound(target, date)
-		# Linked today but never snapshotted: the link predates tracking.
-		for target in current_targets - seen:
+		# A link that exists today but was never snapshotted predates tracking: a
+		# link made after tracking began always writes a snapshot. Checked per link,
+		# not per target, so an old untouched link still bounds a target that also
+		# gained a new one later.
+		for _parent, target in current_pairs - seen:
 			evidence.add_bound(target, start)
 
 	def _scan_m2m(self, evidence, parent, field, target_attr):
@@ -282,7 +285,9 @@ class Command(BaseCommand):
 			parent_history=parent.history.model.objects,
 			parent_pk=parent._meta.pk.name,
 			start=start,
-			current_targets=set(through.objects.values_list(target_attr, flat=True).distinct()),
+			current_pairs=set(
+				through.objects.values_list(f"{parent.__name__.lower()}_id", target_attr)
+			),
 		)
 
 	def _m2m_discovery(self, parent, field, key, date_field):
@@ -334,10 +339,10 @@ class Command(BaseCommand):
 			parent_history=source_history,
 			parent_pk="source_id",
 			start=source_history.aggregate(m=Min("history_date"))["m"],
-			current_targets=set(
-				Sources._base_manager.exclude(subject__isnull=True)
-				.values_list("subject_id", flat=True)
-				.distinct()
+			current_pairs=set(
+				Sources._base_manager.exclude(subject__isnull=True).values_list(
+					"source_id", "subject_id"
+				)
 			),
 		)
 		discovery = _merge_min(
@@ -380,8 +385,8 @@ class Command(BaseCommand):
 			parent_history=assignment_history,
 			parent_pk="id",
 			start=assignment_history.aggregate(m=Min("history_date"))["m"],
-			current_targets=set(
-				ArticleCategoryAssignment._base_manager.values_list("teamcategory_id", flat=True).distinct()
+			current_pairs=set(
+				ArticleCategoryAssignment._base_manager.values_list("id", "teamcategory_id")
 			),
 		)
 		return {
@@ -419,10 +424,10 @@ class Command(BaseCommand):
 			parent_history=trial_history,
 			parent_pk="trial_id",
 			start=start,
-			current_targets=set(
-				Trials._base_manager.exclude(primary_sponsor_normalized__isnull=True)
-				.values_list("primary_sponsor_normalized_id", flat=True)
-				.distinct()
+			current_pairs=set(
+				Trials._base_manager.exclude(primary_sponsor_normalized__isnull=True).values_list(
+					"trial_id", "primary_sponsor_normalized_id"
+				)
 			),
 		)
 		ids = list(Sponsor._base_manager.values_list("id", flat=True))
