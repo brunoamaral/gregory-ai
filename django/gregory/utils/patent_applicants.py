@@ -87,7 +87,7 @@ def _apply_rules_type(sponsor: Sponsor) -> None:
 		return
 	sponsor.sponsor_type = new_type
 	sponsor.sponsor_type_source = new_source
-	sponsor.save(update_fields=["sponsor_type", "sponsor_type_source"])
+	sponsor.save(update_fields=["sponsor_type", "sponsor_type_source", "updated_at"])
 
 
 def resolve_applicant(name: str, inventor_keys: set) -> ResolvedApplicant:

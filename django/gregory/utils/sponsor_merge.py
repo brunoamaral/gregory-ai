@@ -54,7 +54,7 @@ def merge_sponsors(target: Sponsor, others: list[Sponsor]) -> tuple[int, int]:
 			if best_type is not None:
 				target.sponsor_type = best_type
 				target.sponsor_type_source = best_source
-				target.save(update_fields=["sponsor_type", "sponsor_type_source"])
+				target.save(update_fields=["sponsor_type", "sponsor_type_source", "updated_at"])
 		for source in others:
 			total_trials += source.trials.update(primary_sponsor_normalized=target)
 			patents_repointed = PatentApplicant.objects.filter(sponsor=source).update(

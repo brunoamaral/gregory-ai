@@ -346,7 +346,27 @@ class EditorHistoryMixin(models.Model):
 		abstract = True
 
 
-class TeamCategory(models.Model):
+class RecordDatesMixin(models.Model):
+	"""When a configuration record was created and last saved.
+
+	Both columns are nullable: rows that existed before they were added have no
+	truthful value until backfill_record_dates fills or estimates them. New rows
+	always get both. `save()` moves updated_at (a `save(update_fields=[...])`
+	must list it); QuerySet.update() and bulk_update() leave it alone, so
+	importer bookkeeping does not count as a change. The history tables of the
+	models that use this leave all three columns out.
+	"""
+
+	created_at = models.DateTimeField(auto_now_add=True, null=True, blank=True)
+	updated_at = models.DateTimeField(auto_now=True, null=True, blank=True)
+	# Set by the backfill_record_dates command when created_at is an estimate.
+	created_at_estimated = models.BooleanField(default=False)
+
+	class Meta:
+		abstract = True
+
+
+class TeamCategory(RecordDatesMixin, models.Model):
 	team = models.ForeignKey(
 		"Team",
 		on_delete=models.CASCADE,
@@ -491,7 +511,12 @@ class TeamCategory(models.Model):
 	# bookkeeping, not an edit, so they are left out; rebuild_categories writes
 	# them with a queryset update, which records no history row at all.
 	history = HistoricalRecords(
-		excluded_fields=["match_config_hash", "patent_match_config_hash", "last_synced_at"],
+		excluded_fields=[
+			"match_config_hash",
+			"patent_match_config_hash",
+			"last_synced_at",
+			"created_at", "updated_at", "created_at_estimated",
+		],
 		bases=[ApiKeyHistoryMixin, EditorHistoryMixin],
 		m2m_fields=["subjects"],
 	)
@@ -628,7 +653,7 @@ class Entities(models.Model):
 		db_table = "entities"
 
 
-class Subject(models.Model):
+class Subject(RecordDatesMixin, models.Model):
 	ML_CONSENSUS_CHOICES = [
 		("any", "Any Model (at least one predicts relevant)"),
 		("majority", "Majority Vote (at least 2 out of 3 agree)"),
@@ -684,7 +709,9 @@ class Subject(models.Model):
 		blank=False,
 		related_name="subjects",  # Helps in querying from the Team model, e.g., team.subjects.all()
 	)
-	history = HistoricalRecords()
+	history = HistoricalRecords(
+		excluded_fields=["created_at", "updated_at", "created_at_estimated"]
+	)
 
 	def __str__(self):
 		# More readable subject representation
@@ -714,7 +741,7 @@ class Subject(models.Model):
 			return self.subject_name
 
 
-class Sources(models.Model):
+class Sources(RecordDatesMixin, models.Model):
 	TABLES = [
 		("science paper", "Science Paper"),
 		("trials", "Trials"),
@@ -831,7 +858,10 @@ class Sources(models.Model):
 	# importers' bookkeeping, not an edit, so it is left out; they write it with
 	# a queryset update, which records no history row at all.
 	history = HistoricalRecords(
-		excluded_fields=["last_successful_fetch_at"],
+		excluded_fields=[
+			"last_successful_fetch_at",
+			"created_at", "updated_at", "created_at_estimated",
+		],
 		bases=[ApiKeyHistoryMixin, EditorHistoryMixin],
 		m2m_fields=["excluded_publication_types"],
 	)
@@ -1367,7 +1397,7 @@ class ArticleAuthorship(models.Model):
 		]
 
 
-class Lab(models.Model):
+class Lab(RecordDatesMixin, models.Model):
 	"""A research lab: a senior author (the head) plus the people who repeatedly publish
 	with them. Computed by ``rebuild_labs``; a superuser can name, re-head and correct it,
 	and those corrections survive every rebuild. Global data, superuser-only in the admin."""
@@ -1420,7 +1450,9 @@ class Lab(models.Model):
 		help_text="When a rebuild last changed this lab's computed data. A rebuild that "
 				  "finds nothing new writes nothing, so this stays put.",
 	)
-	history = HistoricalRecords()
+	history = HistoricalRecords(
+		excluded_fields=["created_at", "updated_at", "created_at_estimated"]
+	)
 
 	def __str__(self):
 		if self.name:
@@ -1627,7 +1659,7 @@ class ArticleMeshHeading(models.Model):
 		]
 
 
-class Sponsor(models.Model):
+class Sponsor(RecordDatesMixin, models.Model):
 	"""Canonical trial sponsor entity — see TRIALS-SPONSOR-CANONICALIZATION-PLAN.md.
 	Resolved from the raw ``Trials.primary_sponsor`` string via SponsorAlias; never set
 	directly on a trial by an importer."""
@@ -1791,7 +1823,7 @@ def _update_sponsor_type_from_trial(sponsor: "Sponsor", trial: "Trials") -> None
 		return
 	sponsor.sponsor_type = new_type
 	sponsor.sponsor_type_source = new_source
-	sponsor.save(update_fields=["sponsor_type", "sponsor_type_source"])
+	sponsor.save(update_fields=["sponsor_type", "sponsor_type_source", "updated_at"])
 
 
 class Trials(models.Model):
@@ -2549,7 +2581,7 @@ class ActiveTeamManager(models.Manager):
 		return super().get_queryset().filter(is_active=True)
 
 
-class Team(models.Model):
+class Team(RecordDatesMixin, models.Model):
 	organization = models.ForeignKey(
 		Organization, on_delete=models.CASCADE, related_name="teams"
 	)
@@ -2608,7 +2640,7 @@ class Team(models.Model):
 	def delete(self, using=None, keep_parents=False):
 		"""Soft-delete: mark as inactive instead of removing from the database."""
 		self.is_active = False
-		self.save(using=using, update_fields=["is_active"])
+		self.save(using=using, update_fields=["is_active", "updated_at"])
 
 	def hard_delete(self, using=None, keep_parents=False):
 		"""Physically remove the team row. Only safe once all related objects have been reassigned or removed."""

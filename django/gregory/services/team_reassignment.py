@@ -212,17 +212,19 @@ def _merge_subjects(
 		subject=target_subject
 	)
 
-	# M2M: Articles
+	# M2M: Articles and Trials. Change these from the Articles/Trials side:
+	# simple-history records the m2m change with whichever instance started it, so
+	# going through the Subject's reverse accessor would build a history row with the
+	# wrong model's excluded fields (Subject leaves out its record dates).
 	for article in source_subject.articles.all():
 		if not target_subject.articles.filter(pk=article.pk).exists():
-			target_subject.articles.add(article)
-		source_subject.articles.remove(article)
+			article.subjects.add(target_subject)
+		article.subjects.remove(source_subject)
 
-	# M2M: Trials
 	for trial in source_subject.trials.all():
 		if not target_subject.trials.filter(pk=trial.pk).exists():
-			target_subject.trials.add(trial)
-		source_subject.trials.remove(trial)
+			trial.subjects.add(target_subject)
+		trial.subjects.remove(source_subject)
 
 	# M2M: TeamCategory subjects
 	for category in source_subject.team_subjects.all():
@@ -290,7 +292,7 @@ def reassign_team(
 			if subject.subject_slug not in existing_slugs:
 				if not dry_run:
 					subject.team = to_team
-					subject.save(update_fields=["team"])
+					subject.save(update_fields=["team", "updated_at"])
 				report.subjects_moved.append(subject.subject_slug)
 				existing_slugs.add(subject.subject_slug)
 			else:
@@ -315,7 +317,7 @@ def reassign_team(
 					if not dry_run:
 						subject.subject_slug = new_slug
 						subject.team = to_team
-						subject.save(update_fields=["subject_slug", "team"])
+						subject.save(update_fields=["subject_slug", "team", "updated_at"])
 					report.subjects_renamed.append(f"{original_slug} → {new_slug}")
 					existing_slugs.add(new_slug)
 
