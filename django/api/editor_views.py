@@ -892,7 +892,7 @@ class EditorCategoryViewSet(_CategoryScopeMixin, CategoryViewSet):
 				category.category_exclude_terms = exclude_terms
 				changed.append("category_exclude_terms")
 			if changed:
-				category.save(update_fields=changed)
+				category.save(update_fields=[*changed, "updated_at"])
 			subjects_changed = subjects is not None and {s.id for s in subjects} != {
 				s.id for s in category.subjects.all()
 			}

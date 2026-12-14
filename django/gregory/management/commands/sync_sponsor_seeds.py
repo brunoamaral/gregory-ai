@@ -72,7 +72,7 @@ class Command(BaseCommand):
 					sponsor.sponsor_type = sponsor_type
 					sponsor.sponsor_type_source = "curated"
 					if not dry_run:
-						sponsor.save(update_fields=["sponsor_type", "sponsor_type_source"])
+						sponsor.save(update_fields=["sponsor_type", "sponsor_type_source", "updated_at"])
 
 				for variant in variants:
 					key = normalize_sponsor_key(variant)
