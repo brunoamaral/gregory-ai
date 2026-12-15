@@ -32,6 +32,9 @@ from .models import (
 	Subject,
 	TeamCategory,
 )
+from simple_history.admin import SimpleHistoryAdmin
+
+from .admin_record_dates import RecordDatesAdminMixin
 from .services.labs import merge_labs
 from .utils.author_display import author_name
 
@@ -626,7 +629,7 @@ class LabHiddenCategoryInline(LabCategoryInline):
 	classes = ["collapse"]
 
 
-class LabAdmin(SuperuserOnlyAdminMixin, admin.ModelAdmin):
+class LabAdmin(RecordDatesAdminMixin, SuperuserOnlyAdminMixin, SimpleHistoryAdmin):
 	form = LabAdminForm
 	list_select_related = ("head", "institution")
 	list_display = [
@@ -793,7 +796,7 @@ class LabAdmin(SuperuserOnlyAdminMixin, admin.ModelAdmin):
 	# -- form -----------------------------------------------------------------------------
 
 	def get_fieldsets(self, request, obj=None):
-		return self.fieldsets if obj else self.add_fieldsets
+		return self.with_record_dates(self.fieldsets if obj else self.add_fieldsets, obj)
 
 	def get_inline_instances(self, request, obj=None):
 		if obj is None:
