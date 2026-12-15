@@ -224,6 +224,42 @@ def _discovery_date_filters(noun):
 	return after, before
 
 
+def _record_date_filters(noun):
+	"""The ``created_after`` / ``created_before`` / ``updated_after`` /
+	``updated_before`` quartet for a configuration record, worded for ``noun``
+	(e.g. "Sources"). Rows with an empty date match none of the four."""
+	out = []
+	for field, verb, past in (("created_at", "created", "added"), ("updated_at", "updated", "last changed")):
+		out.append(
+			DateOrDateTimeFilter(
+				field_name=field,
+				bound="after",
+				label=f"{verb.capitalize()} on or after (YYYY-MM-DD or ISO 8601 datetime)",
+				help_text=(
+					f"{noun} {past} on or after this date (YYYY-MM-DD, from the "
+					"start of the day) or moment (ISO 8601 datetime such as "
+					"2026-11-17T08:00:00Z; without an offset it is read in the "
+					"server's time zone, UTC). Inclusive. Rows with no recorded "
+					"date are excluded. Invalid values return 400 Bad Request."
+				),
+			)
+		)
+		out.append(
+			DateOrDateTimeFilter(
+				field_name=field,
+				bound="before",
+				label=f"{verb.capitalize()} on or before (YYYY-MM-DD or ISO 8601 datetime)",
+				help_text=(
+					f"{noun} {past} on or before this date (YYYY-MM-DD, the whole "
+					"day included) or moment (ISO 8601 datetime, inclusive). Rows "
+					"with no recorded date are excluded. Invalid values return "
+					"400 Bad Request."
+				),
+			)
+		)
+	return tuple(out)
+
+
 def ml_relevant_articles_q(threshold=0.8, subject_ids=None, *, exclude_manual_irrelevant=False):
 	"""
 	Build a database-level Q matching articles ML-relevant by consensus.
@@ -1989,9 +2025,24 @@ class SourceFilter(filters.FilterSet):
 		help_text="Case-insensitive substring match against the source's feed/URL.",
 	)
 
+	created_after, created_before, updated_after, updated_before = _record_date_filters(
+		"Sources"
+	)
+
 	class Meta:
 		model = Sources
-		fields = ["source_id", "team_id", "subject_id", "active", "source_for", "link"]
+		fields = [
+			"source_id",
+			"team_id",
+			"subject_id",
+			"active",
+			"source_for",
+			"link",
+			"created_after",
+			"created_before",
+			"updated_after",
+			"updated_before",
+		]
 
 
 class SponsorFilter(filters.FilterSet):
@@ -2092,9 +2143,19 @@ class SubjectFilter(filters.FilterSet):
 		help_text="Filter by team ID.",
 	)
 
+	created_after, created_before, updated_after, updated_before = _record_date_filters(
+		"Subjects"
+	)
+
 	class Meta:
 		model = Subject
-		fields = ["team_id"]
+		fields = [
+			"team_id",
+			"created_after",
+			"created_before",
+			"updated_after",
+			"updated_before",
+		]
 
 
 class CategoryFilter(filters.FilterSet):
@@ -2136,6 +2197,10 @@ class CategoryFilter(filters.FilterSet):
 		help_text="Case-insensitive substring match against the category's terms.",
 	)
 
+	created_after, created_before, updated_after, updated_before = _record_date_filters(
+		"Categories"
+	)
+
 	class Meta:
 		model = TeamCategory
 		fields = [
@@ -2144,6 +2209,10 @@ class CategoryFilter(filters.FilterSet):
 			"subject_id",
 			"subjects_any",
 			"category_terms",
+			"created_after",
+			"created_before",
+			"updated_after",
+			"updated_before",
 		]
 
 	def filter_subjects_any(self, queryset, name, value: list[str]):

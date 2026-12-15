@@ -676,16 +676,16 @@ Trials still carry editorial content **per organisation**, and each trial entry 
 | Authors | `GET /authors/by_team_subject/` | `team_id` *(req)*, `subject_id` *(req)* | |
 | Authors | `GET /authors/by_team_category/` | `team_id` *(req)*, `category_slug` or `category_id` *(req)* | |
 | Authors | `GET /authors/{id}/coauthors/` | `id` (path) | Co-authors of the given author |
-| Categories | `GET /categories/` | `team_id`, `subject_id`, `subjects_any`, `category_id`, `category_terms`, `get_categories`, `search`, `ordering` (`category_name`, `id`, `article_count_annotated`, `trials_count_annotated`, `authors_count_annotated`), `include_authors`, `max_authors`, `monthly_counts`, `ml_threshold`, `date_from`, `date_to`, `timeframe`, pagination | `ordering=authors_count_annotated` is the expensive sort — see [Categories ordering](#categories-ordering). Each category carries `patents_count_total`, scoped to the caller's [patent scope](#patents), and `medicines_count`, scoped to its [medicine scope](#which-sites-show-medicines) |
+| Categories | `GET /categories/` | `team_id`, `subject_id`, `subjects_any`, `category_id`, `category_terms`, `get_categories`, `search`, `ordering` (`category_name`, `id`, `article_count_annotated`, `trials_count_annotated`, `authors_count_annotated`, `created_at`, `updated_at`), `created_after`, `created_before`, `updated_after`, `updated_before`, `include_authors`, `max_authors`, `monthly_counts`, `ml_threshold`, `date_from`, `date_to`, `timeframe`, pagination | `ordering=authors_count_annotated` is the expensive sort — see [Categories ordering](#categories-ordering). Each category carries `patents_count_total`, scoped to the caller's [patent scope](#patents), and `medicines_count`, scoped to its [medicine scope](#which-sites-show-medicines) |
 | Categories | `GET /categories/{id}/` | `id` (path) | Includes `category_terms` and `category_exclude_terms` |
 | Categories | `GET /categories/{id}/authors/` | `id` (path), `min_articles`, `sort_by` (`articles_count`, `author_name`), `order` (`asc`, `desc`), `date_from`, `date_to`, `timeframe`, pagination | Author stats for a category, counting only the articles the caller can see — see [Category authors](#category-authors) |
 | Labs | `GET /labs/` | `subject_id`, `category_id`, `search`, `country`, `author_id`, `min_recent_articles`, `ordering` (`name`, `articles`, `relevant_articles`, `recent_articles`, `member_count`), `page` | Research labs with their head, members and topic links. Only labs with a visible topic link; the count orderings and `min_recent_articles` need a topic filter. JSON only, no CSV, no `all_results`. See [Labs](#labs) |
 | Labs | `GET /labs/{id}/` | `id` (path) | One lab, the same object. `404` when the lab has no link the caller can see |
-| Sources | `GET /sources/` | `source_id`, `team_id`, `subject_id`, `active`, `source_for`, `link`, `search`, `ordering` (`name`, `source_id`), pagination | `search` matches name and description; `link` is a case-insensitive substring of the feed or search URL; `active=true\|false` filters on whether the pipeline polls it. `source_for` is `science paper`, `news article`, `trials` or `patents` (patent sources feed the staff-only patent records; see [patents.md](patents.md)). |
+| Sources | `GET /sources/` | `source_id`, `team_id`, `subject_id`, `active`, `source_for`, `link`, `created_after`, `created_before`, `updated_after`, `updated_before`, `search`, `ordering` (`name`, `source_id`, `created_at`, `updated_at`), pagination | `search` matches name and description; `link` is a case-insensitive substring of the feed or search URL; `active=true\|false` filters on whether the pipeline polls it. `source_for` is `science paper`, `news article`, `trials` or `patents` (patent sources feed the staff-only patent records; see [patents.md](patents.md)). |
 | Sources | `GET /sources/{id}/` | `id` (path) | |
 | Sponsors | `GET /sponsors/` | `sponsor_type`, `subject_id`, `subjects_any`, `include_patent_applicants`, `search`, `ordering` (`name`, `trials_count`), pagination | Canonical, deduplicated sponsor entities — see [Sponsor canonicalization](#sponsor-canonicalization) below. Each row carries `trials_count` and `patents_count`; `include_patent_applicants=true` also lists sponsors that only applied for patents ([Patents](#patents)). `subject_id` / `subjects_any` keep sponsors with at least one trial in the subject(s) |
 | Sponsors | `GET /sponsors/{id}/` | `id` (path) | |
-| Subjects | `GET /subjects/` | `team_id`, `search`, `ordering`, pagination | |
+| Subjects | `GET /subjects/` | `team_id`, `created_after`, `created_before`, `updated_after`, `updated_before`, `search`, `ordering` (`id`, `subject_name`, `team`, `created_at`, `updated_at`), pagination | |
 | Subjects | `GET /subjects/{id}/` | `id` (path) | |
 | Teams | `GET /teams/` | Standard pagination | |
 | Teams | `GET /teams/{id}/` | `id` (path) | |
@@ -1030,7 +1030,7 @@ Many trials share a rank, so ties are broken automatically by `-discovery_date` 
 
 ### Categories ordering
 
-`GET /categories/?ordering=<field>` (prefix with `-` to reverse). Accepted values: `category_name` (default), `id`, `article_count_annotated`, `trials_count_annotated`, `authors_count_annotated`.
+`GET /categories/?ordering=<field>` (prefix with `-` to reverse). Accepted values: `category_name` (default), `id`, `article_count_annotated`, `trials_count_annotated`, `authors_count_annotated`, `created_at`, `updated_at` (see [Record dates](#record-dates)).
 
 `article_count_annotated` and `trials_count_annotated` sort by the same numbers the response reports as `article_count_total` and `trials_count_total`. Both are free: the queryset already computes them for every request.
 
@@ -1041,6 +1041,37 @@ Many trials share a rank, so ties are broken automatically by `-discovery_date` 
 `top_authors` (with `include_authors=true`, the default) follows the same rule: authors are ranked by how many of the category's visible articles they appear on, within `date_from`/`date_to`/`timeframe` when given, highest first, ties broken by the lower `author_id`, up to `max_authors` per category. Each author's `articles_count` is that number. The lists for the whole page are built in one query.
 
 `authors_count` is present in every response regardless of ordering, so this sort does not introduce the author counting; it widens it. An unsorted request counts authors for the categories on the page it returns, in one query for the whole page. Ordering is applied before pagination, so ranking by this value counts distinct authors for every category matching the filters.
+
+### Record dates
+
+`/sources/`, `/subjects/` and `/categories/` (and their `/editor/` read twins, and `GET /teams/{team_id}/subjects/{subject_id}/categories/`) return two read-only fields on every row, in list and detail:
+
+| Field | Meaning |
+|:------|:--------|
+| `created_at` | When the record was added. For rows that existed before the field was introduced it is an estimate from the oldest evidence the database holds. `null` when there is none |
+| `updated_at` | When the record was last saved, by anyone: a person in the admin, an MCP editor, an API key or the pipeline. `null` until the first save after the field was introduced, unless a backfill filled it |
+
+The API returns the plain date. Whether `created_at` is an estimate is shown only in the admin. The `subjects` list nested in articles, trials and patents carries the same two fields, as does the `subject` in an article's `article_subject_relevances`.
+
+`GET /articles/` also returns `last_updated` (when the article row was last saved), right after `discovery_date`; in the article CSV it is the column right after `discovery_date`.
+
+Filters, on all three endpoints (a date is `YYYY-MM-DD`, a datetime is ISO 8601; both are inclusive, and `_before` with a date includes the whole day, as on `discovery_date_before`):
+
+| Parameter | Keeps |
+|:----------|:------|
+| `created_after`, `created_before` | Records whose `created_at` is on or after / on or before the date or moment |
+| `updated_after`, `updated_before` | The same for `updated_at` |
+
+A record with an empty date matches none of the four. Invalid values return 400.
+
+Ordering: `?ordering=created_at` or `?ordering=updated_at`, with `-` to reverse. Records with an empty date sort last in both directions; ties are broken by primary key.
+
+```
+GET /sources/?ordering=-created_at                      newest sources first
+GET /sources/?created_after=2026-12-01                  sources added since 1 December
+GET /subjects/?updated_after=2026-12-14T08:00:00Z       subjects changed since that moment
+GET /categories/?team_id=1&ordering=-updated_at         the team's most recently changed categories
+```
 
 ### Category authors
 

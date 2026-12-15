@@ -59,6 +59,8 @@ class CategoryAuthorsTestCase(TestCase):
 			"authors_count",
 			"top_authors",
 			"monthly_counts",
+			"created_at",
+			"updated_at",
 		]
 
 		self.assertEqual(CategorySerializer.Meta.fields, expected_fields)
