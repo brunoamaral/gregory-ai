@@ -1026,8 +1026,6 @@ That order is for plain `?ordering=recruiting_first` (ascending). `?ordering=-re
 
 Many trials share a rank, so ties are broken automatically by `-discovery_date` in both directions — page-to-page ordering stays stable.
 
-Every article row also carries `last_updated` (when the row was last saved, right after `discovery_date`); see [Record dates](#record-dates).
-
 **Unrecognised `ordering` values are silently ignored, not rejected** (DRF `OrderingFilter`'s default behaviour) — a typo or a stale field name falls back to the default ordering instead of returning an error. This applies to every endpoint that accepts `ordering`.
 
 ### Categories ordering
@@ -1053,7 +1051,7 @@ Every article row also carries `last_updated` (when the row was last saved, righ
 | `created_at` | When the record was added. For rows that existed before the field was introduced it is an estimate from the oldest evidence the database holds. `null` when there is none |
 | `updated_at` | When the record was last saved, by anyone: a person in the admin, an MCP editor, an API key or the pipeline. `null` until the first save after the field was introduced, unless a backfill filled it |
 
-The API returns the plain date. Whether `created_at` is an estimate is shown only in the admin. The `subjects` list nested in an article, patent or sponsor carries the same two fields.
+The API returns the plain date. Whether `created_at` is an estimate is shown only in the admin. The `subjects` list nested in articles, trials and patents carries the same two fields, as does the `subject` in an article's `article_subject_relevances`.
 
 `GET /articles/` also returns `last_updated` (when the article row was last saved), right after `discovery_date`; in the article CSV it is the column right after `discovery_date`.
 

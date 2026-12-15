@@ -27,6 +27,8 @@ class NullsLastOrderingFilter(_BaseOrderingFilter):
 			else:
 				processed.append(term)
 		return queryset.order_by(*processed)
+
+
 class RecordDateOrderingFilter(NullsLastOrderingFilter):
 	"""Ordering for ``/sources/``, ``/subjects/`` and ``/categories/``: a row with
 	no recorded ``created_at`` / ``updated_at`` sorts last in both directions,
