@@ -260,6 +260,13 @@ KNOWN_UNEXPOSED_PARAMS = {
 		# removed from list_subjects (and the team_id key dropped from every
 		# returned row) for quality.
 		"team_id",
+		# Record dates (record-dates spec): created_at / updated_at filters for
+		# the admin-facing API. The MCP server doesn't need these dates for
+		# now (decided 2026-12-14); revisit if a tool should list new records.
+		"created_after",
+		"created_before",
+		"updated_after",
+		"updated_before",
 	},
 	"/categories/": {
 		# Added by site-scoped API visibility Phase 2 as the scoping primitive
@@ -274,6 +281,13 @@ KNOWN_UNEXPOSED_PARAMS = {
 		"category_id",  # redundant enough with subject_id/search
 		"category_terms",
 		"get_categories",  # comma-separated ID lookup; niche
+		# Record dates (record-dates spec): created_at / updated_at filters for
+		# the admin-facing API. The MCP server doesn't need these dates for
+		# now (decided 2026-12-14); revisit if a tool should list new records.
+		"created_after",
+		"created_before",
+		"updated_after",
+		"updated_before",
 		# HANDOVER-MCP-FIXES-PLAN.md Task 5: "if useful" — deferred, not requested:
 		"include_authors",
 		"max_authors",
