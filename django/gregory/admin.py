@@ -37,6 +37,7 @@ from .services.author_merge import (
 )
 from .admin_author_merge import register as register_author_merge_admin
 from .services.medicine_linking import link_category
+from .admin_record_dates import CreatedDateListFilter, RecordDatesAdminMixin, format_record_date
 from .admin_labs import (
 	HideLabLinksOnDeleteMixin,
 	AuthorLabMembershipInline,
@@ -2154,7 +2155,7 @@ class ArticleAdmin(
 		}
 
 
-class SponsorAdmin(admin.ModelAdmin):
+class SponsorAdmin(RecordDatesAdminMixin, admin.ModelAdmin):
 	list_display = ["name", "sponsor_type", "sponsor_type_source", "trial_count"]
 	list_filter = ["sponsor_type", "sponsor_type_source"]
 	search_fields = ["name", "aliases__raw_sample"]
@@ -3117,6 +3118,7 @@ class ReassignToTeamMixin:
 
 
 class SourceAdmin(
+	RecordDatesAdminMixin,
 	TeamEditMixin,
 	OrganizationFilterMixin,
 	ReassignToTeamMixin,
@@ -3132,6 +3134,7 @@ class SourceAdmin(
 		"last_article_date",
 		"article_count",
 		"health_status_indicator",
+		"created_column",
 	]
 	list_filter = [
 		"active",
@@ -3141,6 +3144,7 @@ class SourceAdmin(
 		SourceOrganizationFilter,
 		("team", OrganizationRestrictedFieldListFilter),
 		("subject", OrganizationRestrictedFieldListFilter),
+		("created_at", CreatedDateListFilter),
 	]
 	search_fields = ["name", "link", "description", "keyword_filter"]
 	filter_horizontal = ("excluded_publication_types",)
@@ -3178,6 +3182,10 @@ class SourceAdmin(
 			if not visible:
 				raise Http404
 		return super().history_view(request, object_id, extra_context)
+
+	@admin.display(description="Created", ordering="created_at")
+	def created_column(self, obj):
+		return format_record_date(obj.created_at) if obj.created_at else "-"
 
 	@admin.display(description="Type")
 	def source_type_label(self, obj):
@@ -3486,7 +3494,13 @@ class SubjectAdminForm(forms.ModelForm):
 
 @admin.register(Subject)
 class SubjectAdmin(
-	TopLabsAdminMixin, TeamEditMixin, OrganizationFilterMixin, ReassignToTeamMixin, admin.ModelAdmin
+	RecordDatesAdminMixin,
+	TopLabsAdminMixin,
+	TeamEditMixin,
+	OrganizationFilterMixin,
+	ReassignToTeamMixin,
+	OrgScopedHistoryMixin,
+	SimpleHistoryAdmin,
 ):
 	top_labs_link_model = LabSubject
 	top_labs_topic_field = "subject"
@@ -4376,13 +4390,15 @@ class MedicineCategoryAssignmentInline(TeamEditInlineMixin, admin.TabularInline)
 
 @admin.register(TeamCategory)
 class TeamCategoryAdmin(
+	RecordDatesAdminMixin,
 	TopLabsAdminMixin,
 	HideLabLinksOnDeleteMixin,
 	TeamEditMixin,
 	OrganizationFilterMixin,
 	ReassignToTeamMixin,
 	RequestFormMixin,
-	admin.ModelAdmin,
+	OrgScopedHistoryMixin,
+	SimpleHistoryAdmin,
 ):
 	form = TeamCategoryAdminForm
 	top_labs_link_model = LabCategory
@@ -4981,7 +4997,7 @@ class ReassignTeamForm(forms.Form):
 
 
 @admin.register(Team)
-class TeamAdmin(OrganizationFilterMixin, admin.ModelAdmin):
+class TeamAdmin(RecordDatesAdminMixin, OrganizationFilterMixin, admin.ModelAdmin):
 	form = TeamAdminForm
 	inlines = [
 		TeamMembersInline,

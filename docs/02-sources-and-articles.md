@@ -49,6 +49,21 @@ match only words that start with it: `oligodendro*` finds "oligodendrocyte" and
 "oligodendroglia" but not "preoligodendrocyte". Only a trailing `*` is special; a `*` anywhere
 else is matched literally, and a lone `*` matches nothing.
 
+### Created and last-changed dates
+
+The change form of a source, subject, category, lab, sponsor or team starts with a *Record dates*
+box: **Created** and **Last changed**, both read-only. *Last changed* moves on every save, whether
+made by a person or by the pipeline; bookkeeping the importers write with a queryset update, such
+as a source's last successful fetch, does not move it. Records that existed before dates were
+tracked have an estimated created date, marked "(estimated)" and taken from the record's earliest
+recorded activity, such as the first article linked to a source. A date that could not be found
+reads "Not recorded".
+
+Sources, subjects, categories and labs also show a **Last change** line from their history: when,
+who (a named user, an MCP editor, an API key, or "System (pipeline or import)") and through which
+route, with a link to the History page for users who may open it. The sources list has a sortable
+*Created* column and a *created* date filter in the sidebar.
+
 ### Sources added over MCP
 
 A person whose editor grant has *Can add sources* (a superuser sets it, see
