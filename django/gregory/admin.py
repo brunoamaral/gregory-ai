@@ -37,7 +37,7 @@ from .services.author_merge import (
 )
 from .admin_author_merge import register as register_author_merge_admin
 from .services.medicine_linking import link_category
-from .admin_record_dates import RecordDatesAdminMixin, format_record_date
+from .admin_record_dates import CreatedDateListFilter, RecordDatesAdminMixin, format_record_date
 from .admin_labs import (
 	HideLabLinksOnDeleteMixin,
 	AuthorLabMembershipInline,
@@ -3144,7 +3144,7 @@ class SourceAdmin(
 		SourceOrganizationFilter,
 		("team", OrganizationRestrictedFieldListFilter),
 		("subject", OrganizationRestrictedFieldListFilter),
-		("created_at", admin.DateFieldListFilter),
+		("created_at", CreatedDateListFilter),
 	]
 	search_fields = ["name", "link", "description", "keyword_filter"]
 	filter_horizontal = ("excluded_publication_types",)

@@ -100,6 +100,13 @@ class DatesOnFormsTest(RecordDatesCase):
 		response = self.change("sources", self.source)
 		self.assertContains(response, "(estimated)")
 
+	def test_the_estimate_note_shows_only_for_estimated_or_missing_dates(self):
+		self.assertNotContains(self.change("sources", self.source), "Estimated dates come from")
+		Sources.objects.filter(pk=self.source.pk).update(created_at_estimated=True)
+		self.assertContains(self.change("sources", self.source), "Estimated dates come from")
+		Sources.objects.filter(pk=self.source.pk).update(created_at=None, created_at_estimated=False)
+		self.assertContains(self.change("sources", self.source), "Estimated dates come from")
+
 	def test_an_empty_date_reads_not_recorded(self):
 		Sponsor.objects.filter(pk=self.sponsor.pk).update(created_at=None, updated_at=None)
 		response = self.change("sponsor", self.sponsor)
@@ -311,7 +318,8 @@ class SourcesListTest(RecordDatesCase):
 	def test_the_filter_is_in_the_sidebar(self):
 		self.client.force_login(self.superuser)
 		response = self.client.get(reverse("admin:gregory_sources_changelist"))
-		self.assertContains(response, "By created at")
+		self.assertContains(response, "By created")
+		self.assertNotContains(response, "By created at")
 
 	def test_the_created_column_costs_no_queries(self):
 		# The list's other columns (last content, content count, health) query per row

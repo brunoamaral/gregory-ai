@@ -23,6 +23,14 @@ def format_record_date(value):
 	return date_format(localtime(value), DATE_FORMAT)
 
 
+class CreatedDateListFilter(admin.DateFieldListFilter):
+	"""The list's date filter for ``created_at``, titled like the Created column."""
+
+	def __init__(self, *args, **kwargs):
+		super().__init__(*args, **kwargs)
+		self.title = "created"
+
+
 class RecordDatesAdminMixin:
 	"""Show Created and Last changed first on a change form, never on an add form.
 
@@ -59,12 +67,11 @@ class RecordDatesAdminMixin:
 			return fieldsets
 		names = self._record_dates_names()
 		# Copies throughout: the base may hand back the class-level fieldsets.
-		result = [
-			(
-				"Record dates",
-				{"fields": tuple(names), "description": DATES_FIELDSET_DESCRIPTION},
-			)
-		]
+		options = {"fields": tuple(names)}
+		# The note on estimates only where the created date is estimated or missing.
+		if obj.created_at_estimated or obj.created_at is None:
+			options["description"] = DATES_FIELDSET_DESCRIPTION
+		result = [("Record dates", options)]
 		for title, options in fieldsets:
 			options = dict(options)
 			options["fields"] = [f for f in options["fields"] if f not in names]
