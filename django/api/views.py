@@ -27,6 +27,22 @@ class NullsLastOrderingFilter(_BaseOrderingFilter):
 			else:
 				processed.append(term)
 		return queryset.order_by(*processed)
+class RecordDateOrderingFilter(NullsLastOrderingFilter):
+	"""Ordering for ``/sources/``, ``/subjects/`` and ``/categories/``: a row with
+	no recorded ``created_at`` / ``updated_at`` sorts last in both directions,
+	and ``pk`` is appended as a tiebreaker. Backfilled rows can share a date, so
+	without it a page boundary can repeat or skip a row between requests."""
+
+	nulls_last_fields = frozenset({"created_at", "updated_at"})
+
+	def filter_queryset(self, request, queryset, view):
+		terms = self.get_ordering(request, queryset, view) or []
+		ordered = super().filter_queryset(request, queryset, view)
+		if any(term.lstrip("-") in self.nulls_last_fields for term in terms):
+			return ordered.order_by(*ordered.query.order_by, "pk")
+		return ordered
+
+
 from api.serializers import (
 	ArticleSerializer,
 	PatentListSerializer,
@@ -2168,9 +2184,12 @@ class CategoryViewSet(viewsets.ReadOnlyModelViewSet):
 	- **timeframe** - 'year', 'month', 'week' (relative to current date)
 	- **monthly_counts** - Include monthly article/trial counts with ML predictions (default: false)
 	- **ml_threshold** - ML prediction probability threshold when monthly_counts=true (0.0-1.0, default: 0.5)
+	- **created_after** / **created_before** / **updated_after** / **updated_before** - date (`YYYY-MM-DD`) or ISO 8601 datetime bounds on when the category was added or last changed
 	- **search** - search in category name and description
-	- **ordering** - sort field, prefix with `-` for descending. Allowed values: `category_name`, `id`, `article_count_annotated`, `trials_count_annotated`, `authors_count_annotated`.
-	  The first four sort on values the queryset already computes, so they add
+	- **ordering** - sort field, prefix with `-` for descending. Allowed values: `category_name`, `id`, `article_count_annotated`, `trials_count_annotated`, `authors_count_annotated`, `created_at`, `updated_at`.
+	  `created_at` and `updated_at` are plain columns, and a category with no
+	  recorded date sorts last in both directions. The three `*_annotated`
+	  counts sort on values the queryset already computes, so they add
 	  nothing. `authors_count_annotated` is the expensive one: ordering has to
 	  happen before pagination, so it counts distinct authors for every category
 	  matching the filters rather than just the page being returned. It is
@@ -2208,7 +2227,7 @@ class CategoryViewSet(viewsets.ReadOnlyModelViewSet):
 	filter_backends = [
 		django_filters.DjangoFilterBackend,
 		filters.SearchFilter,
-		filters.OrderingFilter,
+		RecordDateOrderingFilter,
 	]
 	filterset_class = CategoryFilter
 	search_fields = ["category_name", "category_description"]
@@ -2218,6 +2237,8 @@ class CategoryViewSet(viewsets.ReadOnlyModelViewSet):
 		"article_count_annotated",
 		"trials_count_annotated",
 		"authors_count_annotated",
+		"created_at",
+		"updated_at",
 	]
 	ordering = ["category_name"]
 
@@ -4347,7 +4368,9 @@ class SourceViewSet(SubjectVisibilityMixin, viewsets.ReadOnlyModelViewSet):
 	- **source_for** - filter by what the source feeds; one of: `science paper`, `trials`, `news article`, `patents`
 	- **link** - filter by source link (case-insensitive substring)
 	- **search** - search in source name and description
-	- **ordering** - sort field, prefix with `-` for descending. Allowed values: `name`, `source_id`
+	- **ordering** - sort field, prefix with `-` for descending. Allowed values: `name`, `source_id`, `created_at`, `updated_at`. Sources with no recorded date sort last in both directions.
+	- **created_after** / **created_before** - sources added on or after / on or before a date (`YYYY-MM-DD`) or ISO 8601 datetime
+	- **updated_after** / **updated_before** - the same for the last change
 	"""
 
 	# Sources.subject is a plain FK, so a filter() cannot duplicate rows.
@@ -4359,11 +4382,11 @@ class SourceViewSet(SubjectVisibilityMixin, viewsets.ReadOnlyModelViewSet):
 	filter_backends = [
 		django_filters.DjangoFilterBackend,
 		filters.SearchFilter,
-		filters.OrderingFilter,
+		RecordDateOrderingFilter,
 	]
 	filterset_class = SourceFilter
 	search_fields = ["name", "description"]
-	ordering_fields = ["name", "source_id"]
+	ordering_fields = ["name", "source_id", "created_at", "updated_at"]
 	ordering = ["name"]
 
 
@@ -5123,7 +5146,8 @@ class SubjectsViewSet(SubjectVisibilityMixin, viewsets.ReadOnlyModelViewSet):
 	# Query Parameters:
 	- **team_id** - filter by team ID (replaces /teams/{id}/subjects/)
 	- **search** - search in subject name and description
-	- **ordering** - order by 'id', 'subject_name', 'team' (add '-' for reverse)
+	- **created_after** / **created_before** / **updated_after** / **updated_before** - date (`YYYY-MM-DD`) or ISO 8601 datetime bounds on when the subject was added or last changed
+	- **ordering** - order by 'id', 'subject_name', 'team', 'created_at', 'updated_at' (add '-' for reverse; subjects with no recorded date sort last both ways)
 
 	# Examples:
 	- Filter by team: `/subjects/?team_id=1`
@@ -5141,11 +5165,11 @@ class SubjectsViewSet(SubjectVisibilityMixin, viewsets.ReadOnlyModelViewSet):
 	filter_backends = [
 		django_filters.DjangoFilterBackend,
 		filters.SearchFilter,
-		filters.OrderingFilter,
+		RecordDateOrderingFilter,
 	]
 	filterset_class = SubjectFilter
 	search_fields = ["subject_name", "description"]
-	ordering_fields = ["id", "subject_name", "team"]
+	ordering_fields = ["id", "subject_name", "team", "created_at", "updated_at"]
 	ordering = ["id"]
 
 

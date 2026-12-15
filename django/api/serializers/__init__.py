@@ -88,7 +88,8 @@ class SubjectsSerializer(serializers.ModelSerializer):
 
 	class Meta:
 		model = Subject
-		fields = ["id", "subject_name", "description", "team_id"]
+		fields = ["id", "subject_name", "description", "team_id", "created_at", "updated_at"]
+		read_only_fields = ("created_at", "updated_at")
 
 
 class TeamCategorySerializer(serializers.ModelSerializer):
@@ -232,7 +233,10 @@ class CategorySerializer(serializers.ModelSerializer):
 			"authors_count",
 			"top_authors",
 			"monthly_counts",
+			"created_at",
+			"updated_at",
 		]
+		read_only_fields = ("created_at", "updated_at")
 
 	def get_article_count_total(self, obj) -> int:
 		"""Prefer the queryset's Count(..., distinct=True) annotation; fall
@@ -712,6 +716,7 @@ class ArticleSerializer(
 			"container_title",
 			"authors",
 			"discovery_date",
+			"last_updated",
 			"article_subject_relevances",
 			"doi",
 			"pmid",
@@ -726,7 +731,13 @@ class ArticleSerializer(
 			"ml_score",
 			"clinical_trials",
 		]
-		read_only_fields = ("discovery_date", "ml_predictions", "ml_score", "clinical_trials")
+		read_only_fields = (
+			"discovery_date",
+			"last_updated",
+			"ml_predictions",
+			"ml_score",
+			"clinical_trials",
+		)
 
 	@extend_schema_field(serializers.ListField(child=serializers.CharField()))
 	def get_publication_types(self, obj):
@@ -1168,7 +1179,10 @@ class SourceSerializer(serializers.HyperlinkedModelSerializer):
 			"link",
 			"subject_id",
 			"team_id",
+			"created_at",
+			"updated_at",
 		]
+		read_only_fields = ("created_at", "updated_at")
 
 
 class AuthorSerializer(serializers.ModelSerializer):

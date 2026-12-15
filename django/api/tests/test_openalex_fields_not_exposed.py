@@ -28,7 +28,7 @@ AUTHOR_KEYS = {
 }
 ARTICLE_KEYS = {
 	"access", "article_id", "article_subject_relevances", "authors", "categories",
-	"clinical_trials", "container_title", "discovery_date", "doi", "keywords", "link",
+	"clinical_trials", "container_title", "discovery_date", "doi", "keywords", "last_updated", "link",
 	"links", "mesh", "ml_predictions", "ml_score", "pmcid", "pmid", "publication_types",
 	"published_date", "publisher", "sources", "subjects", "summary", "teams", "title",
 }

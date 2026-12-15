@@ -32,6 +32,7 @@ class DirectStreamingCSVRenderer(CSVRenderer):
 		"doi",
 		"published_date",
 		"discovery_date",
+		"last_updated",
 		"container_title",
 		"publisher",
 		"access",
