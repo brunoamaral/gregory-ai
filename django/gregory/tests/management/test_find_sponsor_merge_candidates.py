@@ -178,3 +178,19 @@ class StripLegalSuffixesTests(TestCase):
 		self.assertEqual(_join_trailing_initials(["a", "b"]), ["a", "b"])
 		# Joined but not a known suffix: kept.
 		self.assertEqual(_strip_legal_suffixes("agarwal pinky m d"), "agarwal pinky md")
+
+	def test_one_letter_word_before_a_dotted_suffix_survives(self):
+		from gregory.utils.sponsor_merge import _strip_legal_suffixes
+
+		self.assertEqual(_strip_legal_suffixes("biotech x s a"), "biotech x")
+		self.assertEqual(_strip_legal_suffixes("biotech x sa"), "biotech x")
+		self.assertEqual(_strip_legal_suffixes("x s a"), "x")
+		# A key that is only a suffix is left alone.
+		self.assertEqual(_strip_legal_suffixes("s a"), "s a")
+
+	def test_zoo_is_stripped_only_as_part_of_sp_zoo(self):
+		from gregory.utils.sponsor_merge import _strip_legal_suffixes
+
+		self.assertEqual(_strip_legal_suffixes("copenhagen zoo"), "copenhagen zoo")
+		self.assertEqual(_strip_legal_suffixes("dreamjay sp zoo"), "dreamjay")
+		self.assertEqual(_strip_legal_suffixes("dreamjay sp z o o"), "dreamjay")

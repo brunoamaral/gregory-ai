@@ -23,33 +23,53 @@ logger = logging.getLogger(__name__)
 
 # Trailing legal-entity suffix tokens, stripped (never mid-name) to group spelling
 # variants of one sponsor for human review: find_sponsor_merge_candidates' suffix_variant
-# basis and the admin's "Look for duplicates" search. Never used to merge automatically.
+# basis and the admin's "Look for other spellings" search. Never used to merge automatically.
 _LEGAL_SUFFIXES = {
 	"inc", "incorporated", "ltd", "limited", "llc", "llp", "plc", "gmbh", "ag", "sa",
 	"srl", "bv", "nv", "as", "ab", "aps", "oy", "kk", "co", "corp", "corporation",
 	"company", "pty", "pvt", "sarl", "spa", "kgaa", "lp",
 	# Mostly seen dotted ("S.L.", "S.A.S.", "G.K.", "M.B.H.", "e.V.", "P.C.", "v.v.i.",
-	# "s.r.o.", "Sp. z o.o.").
-	"sl", "sas", "gk", "mbh", "ev", "pc", "vvi", "sro", "zoo", "sp",
+	# "s.r.o.", "S.P.R.L.").
+	"sl", "sas", "gk", "mbh", "ev", "pc", "vvi", "sro", "sprl",
 }
+
+# Polish "Sp. z o.o." arrives as "sp zoo" once its initials are joined. Stripped only as
+# that two-token pair: on its own "zoo" is a word ("Copenhagen Zoo").
+_TWO_TOKEN_SUFFIXES = {("sp", "zoo")}
 
 
 def _join_trailing_initials(tokens: list[str]) -> list[str]:
-	"""Join a trailing run of two or more single-letter tokens into one token:
-	["ac", "immune", "s", "a"] -> ["ac", "immune", "sa"]. Only the end of the key,
-	where a dotted legal suffix sits; initials elsewhere in a name are left alone."""
+	"""Join the single-letter tokens at the end of a key, where a dotted legal suffix
+	sits: ["ac", "immune", "s", "a"] -> ["ac", "immune", "sa"]. Initials elsewhere in
+	a name are left alone.
+
+	If the end of the run spells a known suffix, only that part is joined, so a
+	one-letter word before the suffix survives: ["biotech", "x", "s", "a"] ->
+	["biotech", "x", "sa"]. Otherwise the whole run is joined (["m", "d"] -> ["md"]),
+	unless it is the whole key."""
 	run = 0
 	while run < len(tokens) and len(tokens[-1 - run]) == 1:
 		run += 1
-	if run < 2 or run == len(tokens):
+	if run < 2:
+		return tokens
+	for size in range(run, 1, -1):
+		joined = "".join(tokens[-size:])
+		if joined in _LEGAL_SUFFIXES and size < len(tokens):
+			return tokens[:-size] + [joined]
+	if run == len(tokens):
 		return tokens
 	return tokens[:-run] + ["".join(tokens[-run:])]
 
 
 def _strip_legal_suffixes(key: str) -> str:
 	tokens = _join_trailing_initials(key.split(" "))
-	while tokens and tokens[-1] in _LEGAL_SUFFIXES:
-		tokens.pop()
+	while tokens:
+		if tokens[-1] in _LEGAL_SUFFIXES:
+			tokens.pop()
+		elif len(tokens) >= 2 and (tokens[-2], tokens[-1]) in _TWO_TOKEN_SUFFIXES:
+			del tokens[-2:]
+		else:
+			break
 	return " ".join(tokens) or key
 
 

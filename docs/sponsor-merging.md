@@ -28,9 +28,9 @@ Use this when you notice two spellings that the command didn't pair.
 2. Tick exactly the two rows that are the same sponsor.
 3. Choose **Propose the 2 selected sponsors as a merge pair** from the actions menu and click **Go**.
 
-The action refuses any selection that isn't exactly two sponsors. To merge three spellings of one company, propose two pairs that share one sponsor, for example A+B, then A+C. When the first pair is merged, the second is moved onto the sponsor that was kept.
+The action refuses any selection that isn't exactly two sponsors. To merge three spellings of one company, propose two pairs that share one sponsor, for example A+B and A+C, then merge them one at a time (see below). When the first pair is merged, the second is moved onto the sponsor that was kept.
 
-Proposing a pair doesn't merge anything. If the pair is already in the queue you're told so, and if it was dismissed before, it's reopened for review.
+Proposing a pair doesn't merge anything. If the pair is already in the queue you're told so. If it was dismissed before, it's reopened for review and marked as proposed by hand.
 
 The **Merging** box on a sponsor's page also lists the pairs that sponsor is in that are waiting for review.
 
@@ -38,8 +38,10 @@ The **Merging** box on a sponsor's page also lists the pairs that sponsor is in 
 
 The queue opens on pending pairs. For each pair:
 
-- **Merge keeps** shows the sponsor that is kept if you merge. It's the curated sponsor if only one of the two is curated, otherwise the one with more trials.
+- **Merge keeps** shows the sponsor that is kept if you merge. It's the curated sponsor if only one of the two is curated, otherwise the one with more trials (on a tie, the one with the lower id).
 - Select the pairs to merge and run **Merge (into curated/larger)**, or run **Dismiss** for pairs that are different organisations.
+
+You can merge many pairs in one go, as long as no sponsor is in more than one of the selected pairs. If one is, nothing is merged and you're told which sponsors are shared. Merge those pairs one at a time instead: merging one changes the other, so **Merge keeps** would no longer be right for both. A pair that changed after you loaded the page (merged or dismissed by someone else) is skipped and counted in the message.
 
 A pair can't be added or edited from the queue's own forms, only created by the command or by the propose action, so a reviewed pair can't be changed into a different one.
 

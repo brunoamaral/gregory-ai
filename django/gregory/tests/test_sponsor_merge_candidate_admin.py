@@ -208,6 +208,85 @@ class SponsorMergeCandidateAdminTests(TestCase):
 		self.assertEqual(candidate.status, "dismissed")
 
 
+class SponsorMergeActionBatchTests(TestCase):
+	"""merge_action with several pairs selected at once."""
+
+	def setUp(self):
+		self.admin = SponsorMergeCandidateAdmin(SponsorMergeCandidate, AdminSite())
+		self.superuser = User.objects.create_superuser(
+			username="batch-root", email="batch-root@example.com", password="pw"
+		)
+
+	def _request(self):
+		request = RequestFactory().post("/admin/gregory/sponsormergecandidate/")
+		request.user = self.superuser
+		request.session = {}
+		request._messages = FallbackStorage(request)
+		return request
+
+	def _sponsor(self, name):
+		return Sponsor.objects.create(name=name, slug=name.lower().replace(" ", "-"))
+
+	def _pair(self, a, b):
+		a_id, b_id = sorted([a.pk, b.pk])
+		return SponsorMergeCandidate.objects.create(
+			sponsor_a_id=a_id, sponsor_b_id=b_id, basis="manual", shared_key=""
+		)
+
+	def _messages(self, request):
+		return [(m.level, str(m)) for m in request._messages]
+
+	def test_pairs_sharing_a_sponsor_are_refused_and_nothing_merges(self):
+		from django.contrib import messages as django_messages
+
+		a, b, c = self._sponsor("Tri A"), self._sponsor("Tri B"), self._sponsor("Tri C")
+		pairs = [self._pair(a, b), self._pair(a, c), self._pair(b, c)]
+		request = self._request()
+
+		self.admin.merge_action(request, SponsorMergeCandidate.objects.all())
+
+		[(level, text)] = self._messages(request)
+		self.assertEqual(level, django_messages.ERROR)
+		self.assertIn("Nothing merged", text)
+		self.assertIn("Tri A", text)
+		self.assertEqual(Sponsor.objects.filter(pk__in=[a.pk, b.pk, c.pk]).count(), 3)
+		for pair in pairs:
+			pair.refresh_from_db()
+			self.assertEqual(pair.status, "pending")
+
+	def test_shared_sponsor_pairs_merge_fine_one_run_at_a_time(self):
+		a, b, c = self._sponsor("Chain A"), self._sponsor("Chain B"), self._sponsor("Chain C")
+		first, second = self._pair(a, b), self._pair(a, c)
+
+		self.admin.merge_action(self._request(), SponsorMergeCandidate.objects.filter(pk=first.pk))
+		second.refresh_from_db()
+		self.admin.merge_action(self._request(), SponsorMergeCandidate.objects.filter(pk=second.pk))
+
+		self.assertEqual(Sponsor.objects.filter(pk__in=[a.pk, b.pk, c.pk]).count(), 1)
+
+	def test_pair_gone_since_page_load_is_skipped_not_a_crash(self):
+		from unittest import mock
+
+		a, b = self._sponsor("Gone A"), self._sponsor("Gone B")
+		c, d = self._sponsor("Gone C"), self._sponsor("Gone D")
+		first, second = self._pair(a, b), self._pair(c, d)
+		real_merge = self.admin._merge_candidate
+
+		def merge_then_lose_the_other(candidate):
+			real_merge(candidate)
+			# Another request deletes the second pair while this one runs.
+			SponsorMergeCandidate.objects.filter(pk=second.pk).delete()
+
+		request = self._request()
+		with mock.patch.object(self.admin, "_merge_candidate", side_effect=merge_then_lose_the_other):
+			self.admin.merge_action(request, SponsorMergeCandidate.objects.order_by("pk"))
+
+		[(_level, text)] = self._messages(request)
+		self.assertIn("Merged 1 candidate pair(s)", text)
+		self.assertIn("Skipped 1", text)
+		self.assertEqual(Sponsor.objects.filter(pk__in=[c.pk, d.pk]).count(), 2)
+
+
 class SponsorMergeCandidateChangelistFilterTests(TestCase):
 	"""Regression test: the changelist_view default-filter injection used to set the
 	bare "status" query param, but the status field's choices= makes Django render its
@@ -370,7 +449,8 @@ class SponsorProposeMergeActionTests(TestCase):
 		candidate.refresh_from_db()
 		self.assertEqual(candidate.status, "pending")
 		self.assertIsNone(candidate.decided_at)
-		self.assertEqual(candidate.basis, "suffix_variant")
+		# Overriding a dismissal is recorded as a hand proposal.
+		self.assertEqual(candidate.basis, "manual")
 		self.assertIn("Reopened", self._messages(request)[0][1])
 
 	def test_action_needs_add_permission_on_candidates(self):
@@ -479,3 +559,7 @@ class SponsorDuplicateSearchTermsTests(TestCase):
 		self.assertEqual(terms("University of Oxford"), "oxford")
 		self.assertEqual(terms("The University of Hong Kong"), "hong")
 		self.assertEqual(terms(""), "")
+		# One-letter words would match nearly every sponsor.
+		self.assertEqual(terms("X S.A."), "")
+		self.assertEqual(terms("S.A."), "")
+		self.assertEqual(terms("Biotech X S.A."), "biotech")

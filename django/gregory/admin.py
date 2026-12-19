@@ -2178,7 +2178,8 @@ def sponsor_duplicate_search_terms(name: str) -> str:
 	key = normalize_sponsor_key(name)
 	if not key:
 		return ""
-	tokens = _strip_legal_suffixes(key).split(" ")
+	# One-letter words match nearly every sponsor, so they never make a search.
+	tokens = [t for t in _strip_legal_suffixes(key).split(" ") if len(t) >= 2]
 	distinctive = [t for t in tokens if t not in _DUPLICATE_SEARCH_SKIP]
 	if not distinctive:
 		return " ".join(tokens[:2])
@@ -2299,10 +2300,12 @@ class SponsorAdmin(RecordDatesAdminMixin, admin.ModelAdmin):
 		if created:
 			outcome = "Queued for review"
 		elif candidate.status == SponsorMergeCandidateStatus.DISMISSED:
+			# Someone is overriding a dismissal on purpose: record it as their proposal.
 			candidate.status = SponsorMergeCandidateStatus.PENDING
 			candidate.decided_at = None
-			candidate.save(update_fields=["status", "decided_at"])
-			outcome = "Reopened (it had been dismissed)"
+			candidate.basis = SponsorMergeCandidateBasis.MANUAL
+			candidate.save(update_fields=["status", "decided_at", "basis"])
+			outcome = "Reopened as proposed by hand (it had been dismissed)"
 		else:
 			outcome = "Already waiting for review"
 		self.message_user(
@@ -2415,7 +2418,9 @@ class SponsorMergeCandidateAdmin(admin.ModelAdmin):
 
 	@admin.display(description="Merge keeps")
 	def keeps_display(self, obj):
-		"""The sponsor "Merge" would keep (the other is folded into it and deleted)."""
+		"""The sponsor "Merge" would keep (the other is folded into it and deleted).
+		Holds because merge_action refuses to merge pairs that share a sponsor in one
+		run; after a merge, a swept pair shows its new sponsor on the next page load."""
 		if (
 			obj.status != SponsorMergeCandidateStatus.PENDING
 			or obj.sponsor_a is None
@@ -2463,33 +2468,85 @@ class SponsorMergeCandidateAdmin(admin.ModelAdmin):
 		# not just on this review queue.
 		return request.user.has_perms(["gregory.change_sponsor", "gregory.delete_sponsor"])
 
+	@staticmethod
+	def _linked_sponsor_names(candidates) -> list[str]:
+		"""Names of sponsors that appear in more than one of `candidates`."""
+		seen, linked = {}, {}
+		for candidate in candidates:
+			for sponsor in (candidate.sponsor_a, candidate.sponsor_b):
+				if sponsor is None:
+					continue
+				if sponsor.pk in seen:
+					linked[sponsor.pk] = sponsor.name
+				seen[sponsor.pk] = sponsor.name
+		return sorted(linked.values())
+
 	@admin.action(permissions=["merge"], description="Merge (into curated/larger)")
 	def merge_action(self, request, queryset):
-		merged = 0
-		for candidate in queryset.filter(status=SponsorMergeCandidateStatus.PENDING):
-			candidate.refresh_from_db()
-			if candidate.status != SponsorMergeCandidateStatus.PENDING:
+		"""Merge each selected pending pair on its own.
+
+		Pairs that share a sponsor (A+B and A+C) are refused as a batch: merging one
+		changes the other, so "Merge keeps" would no longer say what happens, and the
+		sweep can delete a selected pair as redundant. Merge them one run at a time."""
+		pending = list(
+			queryset.filter(status=SponsorMergeCandidateStatus.PENDING).select_related(
+				"sponsor_a", "sponsor_b"
+			)
+		)
+		linked = self._linked_sponsor_names(pending)
+		if linked:
+			self.message_user(
+				request,
+				"Nothing merged: these sponsors are in more than one selected pair: "
+				f"{'; '.join(linked)}. Merge pairs that share a sponsor one at a time, "
+				"so each merge keeps what the Merge keeps column shows.",
+				level=messages.ERROR,
+			)
+			return None
+		merged = skipped = 0
+		for candidate in pending:
+			# Re-read: another request may have merged, dismissed or swept this pair
+			# since the page was loaded.
+			try:
+				candidate.refresh_from_db()
+			except SponsorMergeCandidate.DoesNotExist:
+				skipped += 1
 				continue
-			target, other = self._pick_target(candidate.sponsor_a, candidate.sponsor_b)
-
-			self._sweep_pending_candidates(other, target, exclude_pk=candidate.pk)
-
-			# Snapshot the absorbed side's name for the audit trail, then just mark this
-			# row merged and leave sponsor_a/sponsor_b as-is: merge_sponsors() below
-			# deletes `other`, and since the FK is on_delete=SET_NULL (not CASCADE — see
-			# the model docstring), Django's own deletion collector clears whichever of
-			# sponsor_a/sponsor_b pointed at `other` automatically. Manually repointing
-			# it to `target` here would make both columns equal `target`, turning this
-			# row into a nonsensical (target, target) self-pair and losing which sponsor
-			# was actually absorbed.
-			candidate.absorbed_sponsor_name = other.name
-			candidate.status = SponsorMergeCandidateStatus.MERGED
-			candidate.decided_at = timezone.now()
-			candidate.save(update_fields=["absorbed_sponsor_name", "status", "decided_at"])
-
-			merge_sponsors(target, [other])
+			if (
+				candidate.status != SponsorMergeCandidateStatus.PENDING
+				or candidate.sponsor_a is None
+				or candidate.sponsor_b is None
+			):
+				skipped += 1
+				continue
+			with transaction.atomic():
+				self._merge_candidate(candidate)
 			merged += 1
-		self.message_user(request, f"Merged {merged} candidate pair(s).")
+		message = f"Merged {merged} candidate pair(s)."
+		if skipped:
+			message += f" Skipped {skipped} that had changed since the page was loaded."
+		self.message_user(request, message)
+		return None
+
+	def _merge_candidate(self, candidate):
+		target, other = self._pick_target(candidate.sponsor_a, candidate.sponsor_b)
+
+		self._sweep_pending_candidates(other, target, exclude_pk=candidate.pk)
+
+		# Snapshot the absorbed side's name for the audit trail, then just mark this
+		# row merged and leave sponsor_a/sponsor_b as-is: merge_sponsors() below
+		# deletes `other`, and since the FK is on_delete=SET_NULL (not CASCADE — see
+		# the model docstring), Django's own deletion collector clears whichever of
+		# sponsor_a/sponsor_b pointed at `other` automatically. Manually repointing
+		# it to `target` here would make both columns equal `target`, turning this
+		# row into a nonsensical (target, target) self-pair and losing which sponsor
+		# was actually absorbed.
+		candidate.absorbed_sponsor_name = other.name
+		candidate.status = SponsorMergeCandidateStatus.MERGED
+		candidate.decided_at = timezone.now()
+		candidate.save(update_fields=["absorbed_sponsor_name", "status", "decided_at"])
+
+		merge_sponsors(target, [other])
 
 	@admin.action(permissions=["change"], description="Dismiss")
 	def dismiss_action(self, request, queryset):
