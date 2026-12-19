@@ -208,6 +208,85 @@ class SponsorMergeCandidateAdminTests(TestCase):
 		self.assertEqual(candidate.status, "dismissed")
 
 
+class SponsorMergeActionBatchTests(TestCase):
+	"""merge_action with several pairs selected at once."""
+
+	def setUp(self):
+		self.admin = SponsorMergeCandidateAdmin(SponsorMergeCandidate, AdminSite())
+		self.superuser = User.objects.create_superuser(
+			username="batch-root", email="batch-root@example.com", password="pw"
+		)
+
+	def _request(self):
+		request = RequestFactory().post("/admin/gregory/sponsormergecandidate/")
+		request.user = self.superuser
+		request.session = {}
+		request._messages = FallbackStorage(request)
+		return request
+
+	def _sponsor(self, name):
+		return Sponsor.objects.create(name=name, slug=name.lower().replace(" ", "-"))
+
+	def _pair(self, a, b):
+		a_id, b_id = sorted([a.pk, b.pk])
+		return SponsorMergeCandidate.objects.create(
+			sponsor_a_id=a_id, sponsor_b_id=b_id, basis="manual", shared_key=""
+		)
+
+	def _messages(self, request):
+		return [(m.level, str(m)) for m in request._messages]
+
+	def test_pairs_sharing_a_sponsor_are_refused_and_nothing_merges(self):
+		from django.contrib import messages as django_messages
+
+		a, b, c = self._sponsor("Tri A"), self._sponsor("Tri B"), self._sponsor("Tri C")
+		pairs = [self._pair(a, b), self._pair(a, c), self._pair(b, c)]
+		request = self._request()
+
+		self.admin.merge_action(request, SponsorMergeCandidate.objects.all())
+
+		[(level, text)] = self._messages(request)
+		self.assertEqual(level, django_messages.ERROR)
+		self.assertIn("Nothing merged", text)
+		self.assertIn("Tri A", text)
+		self.assertEqual(Sponsor.objects.filter(pk__in=[a.pk, b.pk, c.pk]).count(), 3)
+		for pair in pairs:
+			pair.refresh_from_db()
+			self.assertEqual(pair.status, "pending")
+
+	def test_shared_sponsor_pairs_merge_fine_one_run_at_a_time(self):
+		a, b, c = self._sponsor("Chain A"), self._sponsor("Chain B"), self._sponsor("Chain C")
+		first, second = self._pair(a, b), self._pair(a, c)
+
+		self.admin.merge_action(self._request(), SponsorMergeCandidate.objects.filter(pk=first.pk))
+		second.refresh_from_db()
+		self.admin.merge_action(self._request(), SponsorMergeCandidate.objects.filter(pk=second.pk))
+
+		self.assertEqual(Sponsor.objects.filter(pk__in=[a.pk, b.pk, c.pk]).count(), 1)
+
+	def test_pair_gone_since_page_load_is_skipped_not_a_crash(self):
+		from unittest import mock
+
+		a, b = self._sponsor("Gone A"), self._sponsor("Gone B")
+		c, d = self._sponsor("Gone C"), self._sponsor("Gone D")
+		first, second = self._pair(a, b), self._pair(c, d)
+		real_merge = self.admin._merge_candidate
+
+		def merge_then_lose_the_other(candidate):
+			real_merge(candidate)
+			# Another request deletes the second pair while this one runs.
+			SponsorMergeCandidate.objects.filter(pk=second.pk).delete()
+
+		request = self._request()
+		with mock.patch.object(self.admin, "_merge_candidate", side_effect=merge_then_lose_the_other):
+			self.admin.merge_action(request, SponsorMergeCandidate.objects.order_by("pk"))
+
+		[(_level, text)] = self._messages(request)
+		self.assertIn("Merged 1 candidate pair(s)", text)
+		self.assertIn("Skipped 1", text)
+		self.assertEqual(Sponsor.objects.filter(pk__in=[c.pk, d.pk]).count(), 2)
+
+
 class SponsorMergeCandidateChangelistFilterTests(TestCase):
 	"""Regression test: the changelist_view default-filter injection used to set the
 	bare "status" query param, but the status field's choices= makes Django render its
@@ -283,3 +362,204 @@ class SponsorMergeCandidateChoicesTests(TestCase):
 
 		self.assertIn("basis", ctx.exception.message_dict)
 		self.assertIn("status", ctx.exception.message_dict)
+
+
+class SponsorProposeMergeActionTests(TestCase):
+	"""SponsorAdmin's "Propose the 2 selected sponsors as a merge pair" action."""
+
+	def setUp(self):
+		from gregory.admin import SponsorAdmin
+
+		self.factory = RequestFactory()
+		self.admin = SponsorAdmin(Sponsor, AdminSite())
+		self.superuser = User.objects.create_superuser(
+			username="propose-root", email="propose-root@example.com", password="pw"
+		)
+
+	def _request(self, user=None):
+		request = self.factory.post("/admin/gregory/sponsor/")
+		request.user = user or self.superuser
+		request.session = {}
+		request._messages = FallbackStorage(request)
+		return request
+
+	def _messages(self, request):
+		return [(m.level, str(m)) for m in request._messages]
+
+	def _sponsor(self, name, slug):
+		return Sponsor.objects.create(name=name, slug=slug)
+
+	def _run(self, *sponsors, user=None):
+		request = self._request(user)
+		self.admin.propose_merge_action(
+			request, Sponsor.objects.filter(pk__in=[s.pk for s in sponsors])
+		)
+		return request
+
+	def test_two_selected_creates_one_pending_manual_pair(self):
+		a = self._sponsor("AC Immune SA", "propose-a")
+		b = self._sponsor("AC Immune S.A.", "propose-b")
+
+		request = self._run(b, a)
+
+		candidate = SponsorMergeCandidate.objects.get()
+		self.assertEqual((candidate.sponsor_a_id, candidate.sponsor_b_id), tuple(sorted([a.pk, b.pk])))
+		self.assertEqual(candidate.basis, "manual")
+		self.assertEqual(candidate.status, "pending")
+		[(level, text)] = self._messages(request)
+		self.assertIn("Queued for review", text)
+		# Nothing is merged by proposing.
+		self.assertEqual(Sponsor.objects.filter(pk__in=[a.pk, b.pk]).count(), 2)
+
+	def test_other_than_two_selected_is_refused(self):
+		from django.contrib import messages as django_messages
+
+		sponsors = [self._sponsor(f"Group Corp {i}", f"group-corp-{i}") for i in range(4)]
+
+		for selection in (sponsors[:1], sponsors[:3], sponsors):
+			request = self._run(*selection)
+			[(level, text)] = self._messages(request)
+			self.assertEqual(level, django_messages.ERROR)
+			self.assertIn("Select exactly 2 sponsors", text)
+		self.assertFalse(SponsorMergeCandidate.objects.exists())
+
+	def test_pending_pair_is_not_duplicated(self):
+		a = self._sponsor("Dup Corp", "dup-corp")
+		b = self._sponsor("Dup Corp Inc", "dup-corp-inc")
+		self._run(a, b)
+
+		request = self._run(a, b)
+
+		self.assertEqual(SponsorMergeCandidate.objects.count(), 1)
+		self.assertIn("Already waiting for review", self._messages(request)[0][1])
+
+	def test_dismissed_pair_is_reopened(self):
+		from django.utils import timezone
+
+		a = self._sponsor("Reopen Corp", "reopen-corp")
+		b = self._sponsor("Reopen Corp AG", "reopen-corp-ag")
+		a_id, b_id = sorted([a.pk, b.pk])
+		candidate = SponsorMergeCandidate.objects.create(
+			sponsor_a_id=a_id, sponsor_b_id=b_id, basis="suffix_variant", shared_key="reopen corp",
+			status="dismissed", decided_at=timezone.now(),
+		)
+
+		request = self._run(a, b)
+
+		candidate.refresh_from_db()
+		self.assertEqual(candidate.status, "pending")
+		self.assertIsNone(candidate.decided_at)
+		# Overriding a dismissal is recorded as a hand proposal.
+		self.assertEqual(candidate.basis, "manual")
+		self.assertIn("Reopened", self._messages(request)[0][1])
+
+	def test_action_needs_add_permission_on_candidates(self):
+		from django.contrib.auth.models import Permission
+
+		staff = User.objects.create_user(username="propose-staff", password="pw", is_staff=True)
+		staff.user_permissions.add(Permission.objects.get(codename="view_sponsor"))
+		request = self._request(staff)
+		self.assertNotIn("propose_merge_action", self.admin.get_actions(request))
+
+		staff.user_permissions.add(Permission.objects.get(codename="add_sponsormergecandidate"))
+		staff = User.objects.get(pk=staff.pk)  # drop the cached permissions
+		self.assertIn("propose_merge_action", self.admin.get_actions(self._request(staff)))
+
+	def test_merge_pair_from_proposal_keeps_groups_apart(self):
+		"""Four sponsors, two separate pairs: merging both leaves exactly two sponsors,
+		each holding its own pair's trials."""
+		a1 = self._sponsor("Alpha Bio SA", "alpha-1")
+		a2 = self._sponsor("Alpha Bio S.A.", "alpha-2")
+		b1 = self._sponsor("Beta Pharma BV", "beta-1")
+		b2 = self._sponsor("Beta Pharma B.V.", "beta-2")
+		trials = {}
+		for sponsor in (a1, a2, b1, b2):
+			trial = Trials.objects.create(title=f"T-{sponsor.slug}", link=f"https://example.com/{sponsor.slug}")
+			Trials.objects.filter(pk=trial.pk).update(primary_sponsor_normalized=sponsor)
+			trials[sponsor.slug] = trial
+		self._run(a1, a2)
+		self._run(b1, b2)
+
+		SponsorMergeCandidateAdmin(SponsorMergeCandidate, AdminSite()).merge_action(
+			self._request(), SponsorMergeCandidate.objects.all()
+		)
+
+		survivors = Sponsor.objects.filter(pk__in=[a1.pk, a2.pk, b1.pk, b2.pk])
+		self.assertEqual(survivors.count(), 2)
+		for slug, group in (("alpha-1", "Alpha"), ("alpha-2", "Alpha"), ("beta-1", "Beta"), ("beta-2", "Beta")):
+			trials[slug].refresh_from_db()
+			self.assertTrue(trials[slug].primary_sponsor_normalized.name.startswith(group))
+
+
+class SponsorMergeReviewDisplayTests(TestCase):
+	def setUp(self):
+		self.superuser = User.objects.create_superuser(
+			username="review-root", email="review-root@example.com", password="pw"
+		)
+		self.client.force_login(self.superuser)
+
+	def test_change_page_lists_pending_pairs_and_duplicate_search_link(self):
+		a = Sponsor.objects.create(name="AC Immune SA", slug="review-a")
+		b = Sponsor.objects.create(name="AC Immune S.A.", slug="review-b")
+		a_id, b_id = sorted([a.pk, b.pk])
+		SponsorMergeCandidate.objects.create(
+			sponsor_a_id=a_id, sponsor_b_id=b_id, basis="manual", shared_key=""
+		)
+
+		resp = self.client.get(reverse("admin:gregory_sponsor_change", args=[a.pk]))
+
+		self.assertContains(resp, "Waiting for review")
+		self.assertContains(resp, reverse("admin:gregory_sponsor_change", args=[b.pk]))
+		self.assertContains(resp, "?q=ac+immune")
+
+	def test_change_page_without_pairs_says_so(self):
+		a = Sponsor.objects.create(name="Lonely Therapeutics", slug="review-lonely")
+
+		resp = self.client.get(reverse("admin:gregory_sponsor_change", args=[a.pk]))
+
+		self.assertContains(resp, "Not in any pair waiting for review.")
+		self.assertContains(resp, "?q=lonely")
+
+	def test_queue_shows_which_sponsor_merge_keeps(self):
+		small = Sponsor.objects.create(name="Keeps Small SA", slug="keeps-small")
+		large = Sponsor.objects.create(name="Keeps Large S.A.", slug="keeps-large")
+		trial = Trials.objects.create(title="T-keeps", link="https://example.com/keeps")
+		Trials.objects.filter(pk=trial.pk).update(primary_sponsor_normalized=large)
+		a_id, b_id = sorted([small.pk, large.pk])
+		SponsorMergeCandidate.objects.create(
+			sponsor_a_id=a_id, sponsor_b_id=b_id, basis="manual", shared_key=""
+		)
+
+		resp = self.client.get(reverse("admin:gregory_sponsormergecandidate_changelist"))
+
+		self.assertContains(resp, '<td class="field-keeps_display">Keeps Large S.A.</td>', html=True)
+
+	def test_candidates_cannot_be_added_or_repointed_by_hand(self):
+		a = Sponsor.objects.create(name="Locked A", slug="locked-a")
+		b = Sponsor.objects.create(name="Locked B", slug="locked-b")
+		candidate = SponsorMergeCandidate.objects.create(
+			sponsor_a=a, sponsor_b=b, basis="manual", shared_key=""
+		)
+
+		add = self.client.get(reverse("admin:gregory_sponsormergecandidate_add"))
+		self.assertEqual(add.status_code, 403)
+		change = self.client.get(
+			reverse("admin:gregory_sponsormergecandidate_change", args=[candidate.pk])
+		)
+		self.assertNotContains(change, 'name="sponsor_a"')
+		self.assertNotContains(change, 'name="sponsor_b"')
+
+
+class SponsorDuplicateSearchTermsTests(TestCase):
+	def test_terms(self):
+		from gregory.admin import sponsor_duplicate_search_terms as terms
+
+		self.assertEqual(terms("AC Immune S.A."), "ac immune")
+		self.assertEqual(terms("Novartis Pharma AG"), "novartis")
+		self.assertEqual(terms("University of Oxford"), "oxford")
+		self.assertEqual(terms("The University of Hong Kong"), "hong")
+		self.assertEqual(terms(""), "")
+		# One-letter words would match nearly every sponsor.
+		self.assertEqual(terms("X S.A."), "")
+		self.assertEqual(terms("S.A."), "")
+		self.assertEqual(terms("Biotech X S.A."), "biotech")
