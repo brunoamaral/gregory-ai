@@ -131,3 +131,50 @@ class FindSponsorMergeCandidatesTests(TestCase):
 		second_count = SponsorMergeCandidate.objects.count()
 
 		self.assertEqual(first_count, second_count)
+
+	def test_dotted_legal_suffix_pairs_with_undotted_spelling(self):
+		# "S.A." normalizes to "s a" (two tokens), which used to dodge suffix stripping.
+		plain = self._sponsor("AC Immune SA", "ac-immune-sa")
+		dotted = self._sponsor("AC Immune S.A.", "ac-immune-s-a")
+
+		self.run_command()
+
+		candidate = SponsorMergeCandidate.objects.get(basis="suffix_variant")
+		self.assertEqual({candidate.sponsor_a_id, candidate.sponsor_b_id}, {plain.pk, dotted.pk})
+		self.assertEqual(candidate.shared_key, "ac immune")
+
+	def test_dotted_suffix_pairs_with_bare_name(self):
+		bare = self._sponsor("Zambon", "zambon")
+		dotted = self._sponsor("Zambon S.p.A.", "zambon-s-p-a")
+		slashed = self._sponsor("Zambon A/S", "zambon-a-s")
+
+		self.run_command()
+
+		pairs = {
+			frozenset((c.sponsor_a_id, c.sponsor_b_id))
+			for c in SponsorMergeCandidate.objects.filter(basis="suffix_variant")
+		}
+		# Two pairs, both against the group target (bare: tie on trials -> lowest id).
+		self.assertEqual(pairs, {frozenset((bare.pk, dotted.pk)), frozenset((bare.pk, slashed.pk))})
+
+
+class StripLegalSuffixesTests(TestCase):
+	def test_joins_trailing_initials_before_stripping(self):
+		from gregory.utils.sponsor_merge import _strip_legal_suffixes
+
+		self.assertEqual(_strip_legal_suffixes("ac immune s a"), "ac immune")
+		self.assertEqual(_strip_legal_suffixes("zambon s p a"), "zambon")
+		self.assertEqual(_strip_legal_suffixes("dreamjay sp z o o"), "dreamjay")
+		self.assertEqual(_strip_legal_suffixes("chr hansen a s"), "chr hansen")
+
+	def test_leaves_initials_elsewhere_and_unknown_runs_alone(self):
+		from gregory.utils.sponsor_merge import _join_trailing_initials, _strip_legal_suffixes
+
+		# Initials mid-name are not a suffix.
+		self.assertEqual(_strip_legal_suffixes("j p morgan inc"), "j p morgan")
+		# A single trailing letter is not joined.
+		self.assertEqual(_join_trailing_initials(["vitamin", "d"]), ["vitamin", "d"])
+		# A key made only of initials is left as is.
+		self.assertEqual(_join_trailing_initials(["a", "b"]), ["a", "b"])
+		# Joined but not a known suffix: kept.
+		self.assertEqual(_strip_legal_suffixes("agarwal pinky m d"), "agarwal pinky md")

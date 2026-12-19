@@ -21,6 +21,37 @@ from gregory.models import (
 
 logger = logging.getLogger(__name__)
 
+# Trailing legal-entity suffix tokens, stripped (never mid-name) to group spelling
+# variants of one sponsor for human review: find_sponsor_merge_candidates' suffix_variant
+# basis and the admin's "Look for duplicates" search. Never used to merge automatically.
+_LEGAL_SUFFIXES = {
+	"inc", "incorporated", "ltd", "limited", "llc", "llp", "plc", "gmbh", "ag", "sa",
+	"srl", "bv", "nv", "as", "ab", "aps", "oy", "kk", "co", "corp", "corporation",
+	"company", "pty", "pvt", "sarl", "spa", "kgaa", "lp",
+	# Mostly seen dotted ("S.L.", "S.A.S.", "G.K.", "M.B.H.", "e.V.", "P.C.", "v.v.i.",
+	# "s.r.o.", "Sp. z o.o.").
+	"sl", "sas", "gk", "mbh", "ev", "pc", "vvi", "sro", "zoo", "sp",
+}
+
+
+def _join_trailing_initials(tokens: list[str]) -> list[str]:
+	"""Join a trailing run of two or more single-letter tokens into one token:
+	["ac", "immune", "s", "a"] -> ["ac", "immune", "sa"]. Only the end of the key,
+	where a dotted legal suffix sits; initials elsewhere in a name are left alone."""
+	run = 0
+	while run < len(tokens) and len(tokens[-1 - run]) == 1:
+		run += 1
+	if run < 2 or run == len(tokens):
+		return tokens
+	return tokens[:-run] + ["".join(tokens[-run:])]
+
+
+def _strip_legal_suffixes(key: str) -> str:
+	tokens = _join_trailing_initials(key.split(" "))
+	while tokens and tokens[-1] in _LEGAL_SUFFIXES:
+		tokens.pop()
+	return " ".join(tokens) or key
+
 
 def _best_sponsor_type(sponsors: list[Sponsor]) -> tuple[str | None, str | None]:
 	"""Deterministic pick among `sponsors` that have a sponsor_type set: highest

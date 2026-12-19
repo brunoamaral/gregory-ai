@@ -118,14 +118,19 @@ from .models import (
 	Sponsor,
 	SponsorAlias,
 	SponsorMergeCandidate,
+	SponsorMergeCandidateBasis,
 	SponsorMergeCandidateStatus,
 	default_match_weights,
 )
 from .utils import patent_coverage
-from .utils.sponsor_merge import merge_sponsors
+from .utils.sponsor_merge import _strip_legal_suffixes, merge_sponsors
 from .widgets import GroupedSourceCheckboxSelectMultiple, MLPredictionsWidget
 from .fields import MLPredictionsField
-from .utils.trial_field_normalizers import NORMALIZED_TRIAL_FIELDS, raw_field_names
+from .utils.trial_field_normalizers import (
+	NORMALIZED_TRIAL_FIELDS,
+	normalize_sponsor_key,
+	raw_field_names,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -2155,12 +2160,45 @@ class ArticleAdmin(
 		}
 
 
+# Words too common in sponsor names to find a duplicate by on their own.
+_DUPLICATE_SEARCH_SKIP = {
+	"a", "and", "the", "of", "de", "du", "des", "del", "della", "di", "der", "la", "le",
+	"university", "universite", "universitat", "universidad", "universita", "universiteit",
+	"hospital", "hopital", "hopitaux", "institute", "institut", "instituto", "istituto",
+	"national", "centre", "center", "centro", "medical", "clinical", "foundation",
+	"fundacion", "fondazione", "research", "group", "st", "saint",
+}
+
+
+def sponsor_duplicate_search_terms(name: str) -> str:
+	"""Search text for the Sponsors list that should bring up a sponsor's other
+	spellings: its first distinctive word, or its first two when that word is short
+	("AC Immune S.A." -> "ac immune", "University of Oxford" -> "oxford"). Admin
+	search ANDs the words, each matched as a substring of the name or an alias."""
+	key = normalize_sponsor_key(name)
+	if not key:
+		return ""
+	tokens = _strip_legal_suffixes(key).split(" ")
+	distinctive = [t for t in tokens if t not in _DUPLICATE_SEARCH_SKIP]
+	if not distinctive:
+		return " ".join(tokens[:2])
+	if len(distinctive[0]) >= 4:
+		return distinctive[0]
+	return " ".join(distinctive[:2])
+
+
 class SponsorAdmin(RecordDatesAdminMixin, admin.ModelAdmin):
+	"""To merge two spellings of one sponsor: search the list, tick exactly the two
+	rows and run "Propose the 2 selected sponsors as a merge pair", then merge the pair
+	from Sponsor merge candidates. A pair is always two sponsors, so separate groups
+	can't get mixed up; see docs/sponsor-merging.md."""
+
 	list_display = ["name", "sponsor_type", "sponsor_type_source", "trial_count"]
 	list_filter = ["sponsor_type", "sponsor_type_source"]
 	search_fields = ["name", "aliases__raw_sample"]
-	readonly_fields = ["slug"]
+	readonly_fields = ["slug", "merge_review"]
 	inlines = [SponsorAliasInline]
+	actions = ["propose_merge_action"]
 
 	def get_queryset(self, request):
 		return super().get_queryset(request).annotate(trial_count=models.Count("trials"))
@@ -2171,16 +2209,152 @@ class SponsorAdmin(RecordDatesAdminMixin, admin.ModelAdmin):
 	trial_count.admin_order_field = "trial_count"
 	trial_count.short_description = "Trials"
 
+	@admin.display(description="Merging")
+	def merge_review(self, obj):
+		"""Pending merge pairs this sponsor is in, plus a link to the Sponsors list
+		searched for its likely other spellings."""
+		if obj is None or not obj.pk:
+			return "-"
+		pending = (
+			SponsorMergeCandidate.objects.filter(
+				Q(sponsor_a=obj) | Q(sponsor_b=obj),
+				status=SponsorMergeCandidateStatus.PENDING,
+			)
+			.select_related("sponsor_a", "sponsor_b")
+			.order_by("pk")
+		)
+		queue_url = reverse("admin:gregory_sponsormergecandidate_changelist")
+		rows = []
+		for candidate in pending:
+			other = candidate.sponsor_b if candidate.sponsor_a_id == obj.pk else candidate.sponsor_a
+			if other is None:
+				continue
+			rows.append(
+				(
+					reverse("admin:gregory_sponsor_change", args=[other.pk]),
+					other.name,
+					other.pk,
+					candidate.get_basis_display().lower(),
+				)
+			)
+		parts = []
+		if rows:
+			parts.append(
+				format_html(
+					'Waiting for review in <a href="{}?status__exact=pending&amp;q={}">Sponsor merge candidates</a>, paired with:<ul>{}</ul>',
+					queue_url,
+					quote_plus(obj.name),
+					format_html_join(
+						"",
+						'<li><a href="{}">{}</a> (id {}, {})</li>',
+						rows,
+					),
+				)
+			)
+		else:
+			parts.append(format_html("{}", "Not in any pair waiting for review."))
+		terms = sponsor_duplicate_search_terms(obj.name)
+		if terms:
+			list_url = reverse("admin:gregory_sponsor_changelist")
+			parts.append(
+				format_html(
+					'<a href="{}?q={}">Look for other spellings</a> ("{}"). '
+					"To propose a merge, tick exactly this sponsor and one other in the list, "
+					"then run <em>Propose the 2 selected sponsors as a merge pair</em>.",
+					list_url,
+					quote_plus(terms),
+					terms,
+				)
+			)
+		return format_html_join("", "<p>{}</p>", ((part,) for part in parts))
+
+	def has_propose_merge_permission(self, request):
+		return request.user.has_perm("gregory.add_sponsormergecandidate")
+
+	@admin.action(
+		permissions=["propose_merge"],
+		description="Propose the 2 selected sponsors as a merge pair",
+	)
+	def propose_merge_action(self, request, queryset):
+		"""Queue exactly two sponsors as one SponsorMergeCandidate for review. Refuses
+		any other number, so ticking four sponsors can never become one group or the
+		wrong two pairs. Nothing is merged here."""
+		sponsors = list(queryset.order_by("pk")[:3])
+		if len(sponsors) != 2:
+			self.message_user(
+				request,
+				f"Select exactly 2 sponsors ({'more than 2' if len(sponsors) > 2 else len(sponsors)} selected). "
+				"A merge pair is always two sponsors; to merge three spellings, "
+				"propose two pairs that share one sponsor.",
+				level=messages.ERROR,
+			)
+			return None
+		a, b = sponsors
+		queue_url = reverse("admin:gregory_sponsormergecandidate_changelist")
+		candidate, created = SponsorMergeCandidate.objects.get_or_create(
+			sponsor_a=a,
+			sponsor_b=b,
+			defaults={"basis": SponsorMergeCandidateBasis.MANUAL, "shared_key": ""},
+		)
+		if created:
+			outcome = "Queued for review"
+		elif candidate.status == SponsorMergeCandidateStatus.DISMISSED:
+			candidate.status = SponsorMergeCandidateStatus.PENDING
+			candidate.decided_at = None
+			candidate.save(update_fields=["status", "decided_at"])
+			outcome = "Reopened (it had been dismissed)"
+		else:
+			outcome = "Already waiting for review"
+		self.message_user(
+			request,
+			format_html(
+				'{}: "{}" (id {}) and "{}" (id {}). Merge or dismiss it in '
+				'<a href="{}?status__exact=pending">Sponsor merge candidates</a>.',
+				outcome,
+				a.name,
+				a.pk,
+				b.name,
+				b.pk,
+				queue_url,
+			),
+			level=messages.SUCCESS if created else messages.INFO,
+		)
+		return None
+
 
 class SponsorMergeCandidateAdmin(admin.ModelAdmin):
-	"""Review queue for gregory.management.commands.find_sponsor_merge_candidates.
-	Defaults to status=pending; "Dismiss" is the expected action for most containment
+	"""Review queue for gregory.management.commands.find_sponsor_merge_candidates and
+	for pairs proposed by hand from the Sponsors list. Defaults to status=pending; "Dismiss" is the expected action for most containment
 	pairs (see SPONSOR-SURFACE-PLAN.md PR D2 — Aalborg University vs Aalborg University
 	Hospital are genuinely different entities)."""
 
-	list_display = ["sponsor_a_display", "sponsor_b_display", "basis", "shared_key", "status"]
+	list_display = [
+		"sponsor_a_display",
+		"sponsor_b_display",
+		"keeps_display",
+		"basis",
+		"shared_key",
+		"status",
+	]
 	list_filter = ["status", "basis"]
+	search_fields = ["sponsor_a__name", "sponsor_b__name", "absorbed_sponsor_name"]
 	actions = ["merge_action", "dismiss_action"]
+	# A pair is only ever created by the command or SponsorAdmin's propose action, and
+	# never re-pointed by hand: editing sponsor_a/sponsor_b here could silently turn a
+	# reviewed pair into a different one.
+	readonly_fields = [
+		"sponsor_a",
+		"sponsor_b",
+		"basis",
+		"shared_key",
+		"status",
+		"absorbed_sponsor_name",
+		"created_at",
+		"decided_at",
+	]
+
+	def has_add_permission(self, request):
+		return False
 
 	def changelist_view(self, request, extra_context=None):
 		# `status` has `choices=`, so Django's admin renders it with ChoicesFieldListFilter,
@@ -2225,15 +2399,33 @@ class SponsorMergeCandidateAdmin(admin.ModelAdmin):
 	sponsor_b_display.short_description = "Sponsor B"
 	sponsor_b_display.admin_order_field = "sponsor_b__name"
 
-	def _pick_target(self, a: Sponsor, b: Sponsor) -> tuple:
+	@staticmethod
+	def _survivor_first(a: Sponsor, b: Sponsor, a_trials: int, b_trials: int) -> tuple:
 		"""Curated sponsor wins if exactly one side is curated; otherwise the side with
-		more trials wins. Same priority as recompute_sponsor_alias_keys._pick_survivor,
-		specialised for a two-way pair."""
+		more trials wins (ties to sponsor_a). Same priority as
+		recompute_sponsor_alias_keys._pick_survivor, specialised for a two-way pair."""
 		a_curated = a.sponsor_type_source == "curated"
 		b_curated = b.sponsor_type_source == "curated"
 		if a_curated != b_curated:
 			return (a, b) if a_curated else (b, a)
-		return (a, b) if a.trials.count() >= b.trials.count() else (b, a)
+		return (a, b) if a_trials >= b_trials else (b, a)
+
+	def _pick_target(self, a: Sponsor, b: Sponsor) -> tuple:
+		return self._survivor_first(a, b, a.trials.count(), b.trials.count())
+
+	@admin.display(description="Merge keeps")
+	def keeps_display(self, obj):
+		"""The sponsor "Merge" would keep (the other is folded into it and deleted)."""
+		if (
+			obj.status != SponsorMergeCandidateStatus.PENDING
+			or obj.sponsor_a is None
+			or obj.sponsor_b is None
+		):
+			return "-"
+		target, _other = self._survivor_first(
+			obj.sponsor_a, obj.sponsor_b, obj.sponsor_a_trials_count, obj.sponsor_b_trials_count
+		)
+		return target.name
 
 	def _sweep_pending_candidates(self, absorbed: Sponsor, survivor: Sponsor, exclude_pk):
 		"""Other pending candidates referencing the sponsor about to be absorbed: repoint

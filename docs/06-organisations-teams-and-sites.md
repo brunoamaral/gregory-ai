@@ -147,6 +147,7 @@ The custom admin pages follow the same rule:
 | Prediction run logs → ML coverage | `view` on *prediction run log*; lists only the user's organisations' teams and subjects. The counts and recent runs on the run log list are the user's organisations' only |
 | Announcements → Send, Send test | `change` on *announcement*. Without it the send buttons are hidden. Preview needs `view` |
 | Sponsor merge candidates → Merge | `change` and `delete` on *sponsor*: a merge deletes a sponsor and repoints its trials in every organisation. Dismiss needs `change` on the candidate |
+| Sponsors → Propose the 2 selected sponsors as a merge pair | `add` on *sponsor merge candidate*. Nothing is merged until someone with the Merge permissions merges the pair (see [sponsor-merging.md](sponsor-merging.md)) |
 
 The OAuth pages (applications, access, refresh and ID tokens, grants) are superuser-only, whatever model permissions a staff account holds, like the MCP editor grants.
 

@@ -9,7 +9,10 @@ punctuation-insensitive output:
 
   suffix_variant: strip trailing legal-entity suffix tokens (Inc, Ltd, GmbH, AG, ...)
   repeatedly from the end of the hardened key (never mid-name) and group sponsors that
-  collide on the stripped key. Each group's largest member (by trial count, ties to
+  collide on the stripped key. The hardened key turns punctuation into spaces, so a
+  dotted suffix arrives as single letters ("S.A." -> "s a", "S.p.A." -> "s p a"): a
+  trailing run of two or more single-letter tokens is joined back into one token
+  ("sa", "spa") before stripping, or "AC Immune S.A." would never meet "AC Immune SA". Each group's largest member (by trial count, ties to
   lowest id) is the target every other member is paired against. Deliberately never
   auto-merges: "Merck" + "Merck AB" + "Merck KGaA" fold into one group here even
   though bare "Merck" is ambiguous between the MSD and KGaA families — the whole point
@@ -32,22 +35,10 @@ from django.core.management.base import BaseCommand
 from django.db.models import Count
 
 from gregory.models import Sponsor, SponsorMergeCandidate, SponsorMergeCandidateBasis
+from gregory.utils.sponsor_merge import _strip_legal_suffixes
 from gregory.utils.trial_field_normalizers import normalize_sponsor_key
 
-_LEGAL_SUFFIXES = {
-	"inc", "incorporated", "ltd", "limited", "llc", "llp", "plc", "gmbh", "ag", "sa",
-	"srl", "bv", "nv", "as", "ab", "aps", "oy", "kk", "co", "corp", "corporation",
-	"company", "pty", "pvt", "sarl", "spa", "kgaa", "lp",
-}
-
 _END = "$end$"
-
-
-def _strip_legal_suffixes(key: str) -> str:
-	tokens = key.split(" ")
-	while tokens and tokens[-1] in _LEGAL_SUFFIXES:
-		tokens.pop()
-	return " ".join(tokens) or key
 
 
 def _ordered_pair_ids(a: Sponsor, b: Sponsor) -> tuple[int, int]:
