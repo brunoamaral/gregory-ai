@@ -845,24 +845,26 @@ docker exec gregory python manage.py export_subscriber_figures --site brain-rege
 |---|---|
 | `--site` | Site ID or domain. Required |
 | `--output` | File to write, inside the container. Default: standard output |
-| `--min-group` | Smallest group of rows that may share a join date, profile and lists. Default 5, minimum 3 |
+| `--min-group` | Smallest group of rows that may share a join date, profile, lists and lists left. Default 5, minimum 3 |
 
-A subscriber is included when they have at least one active subscription to a list of the site. This matches "Total Active Subscribers" in the admin, so people who left every list are not in the file and it cannot show overall churn.
+A subscriber is included when they have at least one active subscription to a list of the site. This is the same definition as "Total Active Subscribers" in the admin, which covers an organisation rather than one site. People who left every list are not in the file, so it cannot show overall churn.
 
 | Column | Content |
 |---|---|
 | `row` | Random row number, different on every export |
-| `profile` | Role on this site, or `not given` |
-| `joined` | Month of the first subscription to one of the site's lists. Imported subscriptions use the date the account was created |
+| `profile` | Role on this site, or `not given`. Migration `0013` recorded blank profiles as `patient`, so older rows may overstate patients |
+| `joined` | Month of the first subscription to one of the site's lists. Subscriptions that were imported or carried over by a migration use the date the account was created |
 | `lists_count`, `lists` | Active lists. Lists with too few subscribers appear together as `other lists`, counted as one |
-| `lists_left`, `last_unsubscribed` | Lists of this site the subscriber left, and the month they last left one |
+| `lists_left`, `last_unsubscribed` | Lists of this site the subscriber left, and the month they last left one, blank if that was not recorded |
 | `emails_sent`, `emails_delivered` | Ranges, for emails from this site still in the [message log](#email-message-and-event-log) |
-| `open_rate_pct` | Opened as a share of delivered, to the nearest 10. Empty when nothing was delivered |
+| `open_rate_pct` | Opened as a share of delivered, to the nearest 10. Empty when fewer than 5 were delivered |
 | `last_opened` | Month of the last first-time open of an email |
-| `bounced`, `spam_complaint` | Whether any logged email did |
-| `suppression_reason` | Latest suppression that turned off a subscription to this site's lists |
+| `bounced`, `spam_complaint` | Whether any logged email did. `hidden` on every row when it applies to too few people |
+| `suppression_reason` | Latest suppression that turned off a subscription to this site's lists. Rare reasons show as `other`. Mostly empty, because a suppression turns off every list and only people who came back are in the file: empty does not mean no delivery problems |
 
-**How small groups are hidden.** Every combination of join date, profile and lists is shared by at least `--min-group` rows. Rows in smaller groups first show only the year they joined, then `hidden` for the join date, then for the lists, then for the profile. Rare months in the other date columns become a year or `hidden`. The command refuses to export a site with fewer active subscribers than `--min-group`.
+**How small groups are hidden.** Every combination of join date, profile, lists and lists left is shared by at least `--min-group` rows. Rows in smaller groups lose detail in this order: what they left, the join month (leaving the year), the join date, the lists, and finally everything. The command refuses to export a site with fewer active subscribers than `--min-group`.
+
+**Share one export per recipient.** The email columns are not grouped, so someone holding two exports, or the same export with two `--min-group` values, could match some rows and recover hidden detail.
 
 The rows still describe individuals, some of them patients. Removing detail lowers the risk of recognising someone but does not rule it out, so share the file only with people who need it.
 

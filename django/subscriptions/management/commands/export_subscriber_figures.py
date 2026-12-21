@@ -5,12 +5,13 @@ The file is meant to be shared outside the team, so leaving out names and
 emails is not enough: "a patient on these three lists who joined in March 2026"
 can be a single, recognisable person. Two rules deal with that:
 
-- Join date, profile and list membership are what somebody else could already
-  know about a subscriber. Every combination of the three that appears in the
+- Join date, profile, current lists and lists left are what somebody else could
+  already know about a subscriber. Every combination of them that appears in the
   file is shared by at least --min-group rows. Rows in smaller groups lose
   detail step by step (see LADDER) until they fit in a large enough group.
-- Counts and dates that could identify a row, or match it to the same person in
-  another export, are written as ranges or months.
+- The other columns are not grouped, so they use ranges, months and merged rare
+  values. That makes it harder to match rows between two exports, not
+  impossible: do not give the same recipient more than one.
 
 Row numbers are assigned after a random shuffle and mean nothing outside the
 file. See docs/subscriptions.md#exporting-subscriber-figures.
@@ -22,6 +23,8 @@ from collections import Counter, defaultdict
 
 from django.contrib.sites.models import Site
 from django.core.management.base import BaseCommand, CommandError
+from django.db import connection
+from django.db.migrations.recorder import MigrationRecorder
 from django.db.models import Count, Max, Q
 from django.utils import timezone
 
@@ -37,6 +40,15 @@ from subscriptions.models import (
 HIDDEN = "hidden"
 OTHER_LISTS = "other lists"
 NOT_GIVEN = "not given"
+OTHER_REASON = "other"
+
+# These copied old subscriptions into ListSubscription, dated the day they ran.
+BACKFILL_MIGRATIONS = [
+	"0009_backfill_unsubscribe_tokens_and_list_subscriptions",
+	"0013_rerun_listsubscription_and_siteprofile_backfill",
+]
+# Below this many delivered emails, an open rate reveals the exact count.
+MIN_DELIVERED_FOR_RATE = 5
 
 COLUMNS = [
 	"row",
@@ -75,12 +87,14 @@ def csv_safe(value):
 
 
 # Applied in order, and only to rows whose group is still too small. A key is
-# (joined, profile, lists).
+# (joined, profile, lists, left), where left is (lists left, last unsubscribed),
+# or None for someone who never left a list.
 LADDER = [
-	lambda joined, profile, lists: (joined[:4], profile, lists),
-	lambda joined, profile, lists: (HIDDEN, profile, lists),
-	lambda joined, profile, lists: (HIDDEN, profile, HIDDEN),
-	lambda joined, profile, lists: (HIDDEN, HIDDEN, HIDDEN),
+	lambda joined, profile, lists, left: (joined, profile, lists, left and HIDDEN),
+	lambda joined, profile, lists, left: (joined[:4], profile, lists, left),
+	lambda joined, profile, lists, left: (HIDDEN, profile, lists, left),
+	lambda joined, profile, lists, left: (HIDDEN, profile, HIDDEN, left),
+	lambda joined, profile, lists, left: (HIDDEN, HIDDEN, HIDDEN, HIDDEN),
 ]
 
 
@@ -96,7 +110,7 @@ def generalise(keys, min_group):
 
 	# The fully hidden group can itself end up too small. Move the smallest other
 	# groups into it until it is not.
-	fully_hidden = (HIDDEN, HIDDEN, HIDDEN)
+	fully_hidden = (HIDDEN,) * 4
 	sizes = Counter(keys)
 	while 0 < sizes[fully_hidden] < min_group:
 		smallest = min(
@@ -117,6 +131,25 @@ def generalise_months(values, min_group):
 			for value in values
 		]
 	return values
+
+
+def hide_rare_flags(flags, min_group):
+	"""Yes or no per row, or "hidden" on every row when the yeses are too few."""
+	if 0 < sum(flags) < min_group:
+		return [HIDDEN] * len(flags)
+	return ["yes" if flag else "no" for flag in flags]
+
+
+def merge_rare_reasons(reasons, min_group):
+	"""Merge reasons on too few rows; hide the column if that is still too few."""
+	sizes = Counter(reasons)
+	merged = [
+		reason if not reason or sizes[reason] >= min_group else OTHER_REASON
+		for reason in reasons
+	]
+	if 0 < Counter(merged)[OTHER_REASON] < min_group:
+		return [HIDDEN] * len(reasons)
+	return merged
 
 
 def name_lists(list_ids_by_row, names, min_group):
@@ -152,7 +185,7 @@ class Command(BaseCommand):
 			default=5,
 			help=(
 				"Smallest number of rows that may share the same join date, "
-				"profile and lists. Higher hides more (default: 5, minimum: 3)"
+				"profile, lists and lists left. Higher hides more (default: 5, minimum: 3)"
 			),
 		)
 
@@ -175,11 +208,11 @@ class Command(BaseCommand):
 		else:
 			self._write(self.stdout, rows)
 
-		reduced = sum(1 for row in rows if HIDDEN in (row["joined"], row["lists"]))
+		reduced = sum(1 for row in rows if len(row["joined"]) != len("2026-01"))
 		self.stderr.write(
-			f"{site.domain}: {len(rows)} active subscribers exported, "
-			f"{reduced} with the join date or lists hidden "
-			f"(groups under {min_group})."
+			f"{site.domain}: {len(rows)} active subscribers exported. {reduced} "
+			f"show less than their join month, to keep groups at {min_group} "
+			"or more."
 		)
 
 	def _get_site(self, value):
@@ -226,6 +259,12 @@ class Command(BaseCommand):
 				site=site, subscriber_id__in=ids
 			).values_list("subscriber_id", "profile")
 		)
+		applied = MigrationRecorder(connection).applied_migrations()
+		backfilled = {
+			timezone.localdate(applied["subscriptions", name].applied)
+			for name in BACKFILL_MIGRATIONS
+			if ("subscriptions", name) in applied
+		}
 		reasons = self._suppression_reasons(ids, subscriptions)
 		emails = {
 			item["subscriber_id"]: item
@@ -257,17 +296,6 @@ class Command(BaseCommand):
 			names,
 			min_group,
 		)
-		keys = generalise(
-			[
-				(
-					month(self._joined(subscriptions[i], created[i])),
-					profiles.get(i) or NOT_GIVEN,
-					row_lists,
-				)
-				for i, row_lists in zip(ids, lists)
-			],
-			min_group,
-		)
 		unsubscribed = generalise_months(
 			[
 				month(
@@ -284,13 +312,42 @@ class Command(BaseCommand):
 			],
 			min_group,
 		)
+		keys = generalise(
+			[
+				(
+					month(self._joined(subscriptions[i], created[i], backfilled)),
+					profiles.get(i) or NOT_GIVEN,
+					row_lists,
+					(row_left, row_unsubscribed) if row_left else None,
+				)
+				for i, row_lists, row_left, row_unsubscribed in zip(
+					ids, lists, lists_left, unsubscribed
+				)
+			],
+			min_group,
+		)
 		last_opened = generalise_months(
 			[month(emails.get(i, {}).get("last_opened")) for i in ids], min_group
 		)
 
+		reason_column = merge_rare_reasons([reasons.get(i, "") for i in ids], min_group)
+		bounced = hide_rare_flags(
+			[bool(emails.get(i, {}).get("bounced")) for i in ids], min_group
+		)
+		complained = hide_rare_flags(
+			[bool(emails.get(i, {}).get("complained")) for i in ids], min_group
+		)
+
 		rows = []
 		for index, subscriber_id in enumerate(ids):
-			joined, profile, row_lists = keys[index]
+			joined, profile, row_lists, left = keys[index]
+			left_lists, left_month = (
+				(HIDDEN, HIDDEN)
+				if left == HIDDEN
+				else ("; ".join(left[0]), left[1])
+				if left
+				else ("", "")
+			)
 			stats = emails.get(subscriber_id, {})
 			delivered = stats.get("delivered", 0)
 			hidden = row_lists == HIDDEN
@@ -301,33 +358,37 @@ class Command(BaseCommand):
 					"joined": joined,
 					"lists_count": HIDDEN if hidden else len(row_lists),
 					"lists": HIDDEN if hidden else "; ".join(row_lists),
-					"lists_left": "; ".join(lists_left[index]),
-					"last_unsubscribed": unsubscribed[index],
+					"lists_left": left_lists,
+					"last_unsubscribed": left_month,
 					"emails_sent": band(stats.get("sent", 0)),
 					"emails_delivered": band(delivered),
 					# Nearest 10%: exact rates reveal the exact counts.
 					"open_rate_pct": (
 						round(stats["opened"] / delivered * 10) * 10
-						if delivered
+						if delivered >= MIN_DELIVERED_FOR_RATE
 						else ""
 					),
 					"last_opened": last_opened[index],
-					"bounced": "yes" if stats.get("bounced") else "no",
-					"spam_complaint": "yes" if stats.get("complained") else "no",
-					"suppression_reason": reasons.get(subscriber_id, ""),
+					"bounced": bounced[index],
+					"spam_complaint": complained[index],
+					"suppression_reason": reason_column[index],
 				}
 			)
 		return rows
 
-	def _joined(self, subscriptions, account_created):
+	def _joined(self, subscriptions, account_created, backfilled):
 		"""When the subscriber first joined a list of this site.
 
-		Subscriptions carried over by migration 0009 are marked "import" and
-		dated the day it ran, so for those the account's creation date is the
-		best evidence.
+		Subscriptions copied by BACKFILL_MIGRATIONS are dated the day those ran,
+		so the account's creation date is the best evidence. They are marked
+		"import", but signing up again on the website changes that to "web_form"
+		and keeps the date, so the date is checked as well.
 		"""
 		return min(
-			account_created if s.consent_method == "import" else s.subscribed_at
+			account_created
+			if s.consent_method == "import"
+			or timezone.localdate(s.subscribed_at) in backfilled
+			else s.subscribed_at
 			for s in subscriptions
 		)
 
