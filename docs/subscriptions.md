@@ -833,6 +833,41 @@ absent (every digest command) the single-`list_id` behaviour is unchanged.
 
 ---
 
+## Exporting Subscriber Figures
+
+`export_subscriber_figures` writes a CSV with one row per active subscriber of a site. It is built to be shared outside the team: it holds no names, email addresses, IP addresses, tokens or database IDs.
+
+```bash
+docker exec gregory python manage.py export_subscriber_figures --site brain-regeneration.com > subscriber-figures.csv
+```
+
+| Option | Meaning |
+|---|---|
+| `--site` | Site ID or domain. Required |
+| `--output` | File to write, inside the container. Default: standard output |
+| `--min-group` | Smallest group of rows that may share a join date, profile and lists. Default 5, minimum 3 |
+
+A subscriber is included when they have at least one active subscription to a list of the site. This matches "Total Active Subscribers" in the admin, so people who left every list are not in the file and it cannot show overall churn.
+
+| Column | Content |
+|---|---|
+| `row` | Random row number, different on every export |
+| `profile` | Role on this site, or `not given` |
+| `joined` | Month of the first subscription to one of the site's lists. Imported subscriptions use the date the account was created |
+| `lists_count`, `lists` | Active lists. Lists with too few subscribers appear together as `other lists`, counted as one |
+| `lists_left`, `last_unsubscribed` | Lists of this site the subscriber left, and the month they last left one |
+| `emails_sent`, `emails_delivered` | Ranges, for emails from this site still in the [message log](#email-message-and-event-log) |
+| `open_rate_pct` | Opened as a share of delivered, to the nearest 10. Empty when nothing was delivered |
+| `last_opened` | Month of the last first-time open of an email |
+| `bounced`, `spam_complaint` | Whether any logged email did |
+| `suppression_reason` | Latest suppression that turned off a subscription to this site's lists |
+
+**How small groups are hidden.** Every combination of join date, profile and lists is shared by at least `--min-group` rows. Rows in smaller groups first show only the year they joined, then `hidden` for the join date, then for the lists, then for the profile. Rare months in the other date columns become a year or `hidden`. The command refuses to export a site with fewer active subscribers than `--min-group`.
+
+The rows still describe individuals, some of them patients. Removing detail lowers the risk of recognising someone but does not rule it out, so share the file only with people who need it.
+
+---
+
 ## Frontend Integration Guide
 
 ### Subscription Form
