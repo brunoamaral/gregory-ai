@@ -347,6 +347,26 @@ class ResolveByApiHostTest(TestCase):
 		CustomSetting.objects.update(api_domain="")
 		self.assertEqual(self._resolve("api.host-a.test"), (None, True, True))
 
+	def test_a_malformed_api_domain_is_skipped_not_a_crash(self):
+		CustomSetting.objects.filter(site=self.site_a).update(api_domain="[::1")
+		self.assertEqual(self._resolve("api.host-a.test"), (None, True, True))
+		self.assertEqual(self._resolve("api.host-b.test")[0], self.site_b.pk)
+
+	def test_a_site_id_that_names_no_public_site_is_not_replaced_by_the_address(self):
+		private = self._site("host-priv.test", "api.host-priv.test", public=False)
+		for value in ("999999", "not-a-number", str(private.pk)):
+			with self.subTest(value=value):
+				self.assertEqual(
+					self._resolve("api.host-a.test", {"site_id": value}), (None, True, True)
+				)
+
+	def test_an_address_on_a_sites_private_row_does_not_count(self):
+		CustomSetting.objects.filter(site=self.site_a).update(api_domain="")
+		CustomSetting.objects.create(
+			site=self.site_a, title="A private", api_public=False, api_domain="api.host-a.test"
+		)
+		self.assertEqual(self._resolve("api.host-a.test"), (None, True, True))
+
 	def test_a_private_sites_api_address_never_resolves_to_it(self):
 		self._site("host-priv.test", "api.host-priv.test", public=False)
 		self.assertEqual(self._resolve("api.host-priv.test"), (None, True, True))

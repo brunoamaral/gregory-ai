@@ -19,8 +19,9 @@ automatically the moment a SECOND ``api_public`` site exists, because then
 "the public union" would silently blend two sites' content into one
 anonymous response, which nothing before this phase could express or
 prevent. So: zero or one ``api_public`` site -> serve that (possibly empty)
-scope directly; two or more -> refuse (``NoSiteResolvedError``, a DRF 400
-naming the sites the caller could ask for instead). Two consumers are
+scope directly; two or more -> the site whose API address was called (last
+paragraph below), else refuse (``NoSiteResolvedError``, a DRF 400 naming the
+sites the caller could ask for instead). Two consumers are
 already unaffected either way: the MCP server sends ``?site_id=`` on every
 call (#860), and browser callers send ``Origin``.
 
@@ -51,6 +52,8 @@ exactly one ``api_public`` site. A script calling ``api.site-a.org`` without
 naming a site keeps getting site A after a second public site is added. It
 comes last, so it only ever turns what would have been a 400 into one public
 site's scope, and changes nothing on a deployment with zero or one of them.
+A caller who did send ``?site_id=``, but one that names no public site, still
+gets the 400: they asked for a particular site, so they are not handed another.
 """
 
 from __future__ import annotations
@@ -146,7 +149,7 @@ def _public_site_id_for_api_host(request) -> int | None:
 		if "://" not in value:
 			value = f"//{value}"
 		try:
-			return (urlparse(value).hostname or "").lower()
+			return urlparse(value).hostname or ""
 		except ValueError:
 			return ""
 
@@ -170,8 +173,8 @@ class NoSiteResolvedError(APIException):
 	"""Raised by ``visible_subject_ids()`` when an anonymous caller names no
 	site, the public union is ambiguous and the request's own host is not one
 	public site's ``api_domain`` -- i.e. two or more ``api_public`` sites
-	exist and nothing says which, so "serve everything public" would silently blend more than
-	one site's content. NOT raised merely for anonymity: with zero or one
+	exist and nothing says which, so "serve everything public" would silently
+	blend more than one site's content. NOT raised merely for anonymity: with zero or one
 	``api_public`` site, the union is unambiguous (empty, or exactly that
 	site's scope) and ``resolve_anonymous_site`` returns it directly instead
 	of raising (see its docstring and the spec's 2026-09-10 amendment).
@@ -248,9 +251,9 @@ def resolve_anonymous_site(request):
 	  ``visible_subject_ids``).
 	- ``site_id=None`` with ``ambiguous=True``: two or more ``api_public``
 	  sites exist and nothing, the API address included, named which one --
-	  THIS is what must be
-	  refused, because serving "everything public" here would silently
-	  blend more than one site's content into one anonymous response.
+	  THIS is what must be refused, because serving "everything public" here
+	  would silently blend more than one site's content into one anonymous
+	  response.
 
 	``response_varies_by_origin`` is True whenever the outcome could depend
 	on the Origin header's value -- i.e. whenever ``?site_id=`` did not
@@ -330,8 +333,11 @@ def resolve_anonymous_site(request):
 		return public_site_ids[0], True, False
 	# Ambiguous so far. The API address itself can still name the site, when
 	# each public site has its own. Caches already key on the host, so this
-	# adds nothing to Vary.
-	host_site_id = _public_site_id_for_api_host(request)
-	if host_site_id is not None:
-		return host_site_id, True, False
+	# adds nothing to Vary. Skipped when ?site_id= was sent but named no public
+	# site: that caller asked for a particular site, and most endpoints have no
+	# site_id filter of their own to turn the wrong one into an empty list.
+	if not raw_site_id:
+		host_site_id = _public_site_id_for_api_host(request)
+		if host_site_id is not None:
+			return host_site_id, True, False
 	return None, True, True

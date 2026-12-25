@@ -385,7 +385,7 @@ Django sends the CORS headers ([django-cors-headers](https://github.com/adamchai
 
   In `.env`, wrap the value in single quotes (or leave it unquoted): docker compose then passes `\.`, `{…}` and a trailing `$` through unchanged.
 
-Credentials are not enabled for cross-origin requests (`CORS_ALLOW_CREDENTIALS` is off), so a browser on an allowed origin reads exactly what an anonymous `curl` would. Being allowed by CORS does not pick a site: a preview origin such as `feature-x.brain-regeneration.pages.dev` matches no Site, so its requests take the fallback in step 4 below.
+Credentials are not enabled for cross-origin requests (`CORS_ALLOW_CREDENTIALS` is off), so a browser on an allowed origin reads exactly what an anonymous `curl` would. Being allowed by CORS does not pick a site: a preview origin such as `feature-x.brain-regeneration.pages.dev` matches no Site, so its requests take the fallback in steps 4 and 5 below.
 
 ## Resolving a site for an anonymous caller
 
@@ -395,7 +395,7 @@ An anonymous request is scoped to exactly one site's `scope_subjects`, resolved 
 2. **`Origin` header** — resolved to a Site by domain (exact match, then one subdomain level stripped), used if that site is *API public*.
 3. **`Referer` header** — same, for the cases where a browser sends this instead of `Origin`.
 4. **The public union, if unambiguous.** The union of every *API public* site's scope is data anyone may already read, so it is served automatically whenever it comes from **zero or one** site — zero means an empty scope, one means the union just *is* that site's scope. With two or more, the next step decides.
-5. **The API address the request was made to**: used when it is the *API domain* (`api_domain`, in the site's settings) of exactly one *API public* site. So on an instance where each public site has its own API address, a script that names no site gets the site whose address it called. **If this names no site either → `400`**, listing the sites the caller could ask for instead:
+5. **The API address the request was made to**: used when it is the *API domain* (`api_domain`, in the site's settings) of exactly one *API public* site. So on an instance where each public site has its own API address, a script that names no site gets the site whose address it called. A request that did send `?site_id=`, but one that names no *API public* site, skips this step. **If this names no site either → `400`**, listing the sites the caller could ask for instead:
 
    ```json
    {"error": "No site could be determined for this request.",
@@ -404,6 +404,8 @@ An anonymous request is scoped to exactly one site's `scope_subjects`, resolved 
    ```
 
    On an instance with one *API public* site, step 4 always resolves and neither step 5 nor the `400` is reached. They exist for an instance with several, so an anonymous caller never silently receives two sites' content blended into one response.
+
+   To serve a second site from its own API address, set *API domain* on its public settings and add that host to `EXTRA_ALLOWED_HOSTS`: Django refuses an unknown host before any of these steps run. Changing or clearing *API domain* later affects these callers as well as the unsubscribe links in emails.
 
 Only *API public* sites are candidates at every step, which is what makes trusting the client-controlled `Origin`/`Referer` headers safe: resolution can only ever **narrow** to a public site, never grant a private one's scope by a caller merely claiming to come from it.
 

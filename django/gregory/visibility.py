@@ -263,9 +263,10 @@ def visible_subject_ids(request) -> set[int]:
 	        empty (no ``api_public`` site exists -- an empty scope, not an
 	        error) or exactly one site (it then just IS that site's scope).
 	        With two or more, the one whose ``api_domain`` is the host the
-	        request was made to; if none is, it raises ``NoSiteResolvedError`` (a DRF 400 whose body names the
-	        public sites the caller could ask for instead) -- THAT is what
-	        must fail closed, because serving "everything public" there
+	        request was made to; if none is, or ``?site_id=`` named no public
+	        site, it raises ``NoSiteResolvedError`` (a DRF 400 whose body
+	        names the public sites the caller could ask for instead) -- THAT
+	        is what must fail closed, because serving "everything public" there
 	        would silently blend more than one site's content into one
 	        anonymous response. Serving a lone public site's scope by
 	        default is not a new disclosure -- that data is already
