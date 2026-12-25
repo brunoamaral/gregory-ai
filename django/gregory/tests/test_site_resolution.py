@@ -22,7 +22,7 @@ Run with:
 
 from django.conf import settings
 from django.contrib.sites.models import Site
-from django.test import RequestFactory, TestCase
+from django.test import RequestFactory, TestCase, override_settings
 
 from gregory.models import Team
 from gregory.site_resolution import (
@@ -301,3 +301,96 @@ class ResolveAnonymousSiteNoPublicSitesTest(TestCase):
 		site_id, varies, ambiguous = resolve_anonymous_site(request)
 		self.assertIsNone(site_id)
 		self.assertFalse(ambiguous)
+
+
+# ---------------------------------------------------------------------------
+# resolve_anonymous_site: the API address, with two public sites
+# ---------------------------------------------------------------------------
+
+
+@override_settings(ALLOWED_HOSTS=["*"])
+class ResolveByApiHostTest(TestCase):
+	def setUp(self):
+		self.factory = RequestFactory()
+		self.site_a = self._site("host-a.test", "api.host-a.test")
+		self.site_b = self._site("host-b.test", "api.host-b.test")
+
+	def _site(self, domain, api_domain, public=True):
+		site = Site.objects.create(domain=domain, name=domain)
+		CustomSetting.objects.create(
+			site=site, title=domain, api_public=public, api_domain=api_domain
+		)
+		return site
+
+	def _resolve(self, host, params=None, **headers):
+		return resolve_anonymous_site(
+			self.factory.get("/", params or {}, HTTP_HOST=host, **headers)
+		)
+
+	def test_each_api_address_resolves_to_its_own_site(self):
+		self.assertEqual(self._resolve("api.host-a.test"), (self.site_a.pk, True, False))
+		self.assertEqual(self._resolve("api.host-b.test"), (self.site_b.pk, True, False))
+
+	def test_port_and_letter_case_are_ignored(self):
+		self.assertEqual(self._resolve("API.Host-B.test:8000")[0], self.site_b.pk)
+
+	def test_api_domain_typed_with_a_scheme_path_or_spaces_still_matches(self):
+		for value in ("https://api.host-a.test", "api.host-a.test/", "  api.host-a.test "):
+			with self.subTest(value=value):
+				CustomSetting.objects.filter(site=self.site_a).update(api_domain=value)
+				self.assertEqual(self._resolve("api.host-a.test")[0], self.site_a.pk)
+
+	def test_unknown_host_still_refuses(self):
+		self.assertEqual(self._resolve("elsewhere.test"), (None, True, True))
+
+	def test_empty_api_domain_never_matches(self):
+		CustomSetting.objects.update(api_domain="")
+		self.assertEqual(self._resolve("api.host-a.test"), (None, True, True))
+
+	def test_a_malformed_api_domain_is_skipped_not_a_crash(self):
+		CustomSetting.objects.filter(site=self.site_a).update(api_domain="[::1")
+		self.assertEqual(self._resolve("api.host-a.test"), (None, True, True))
+		self.assertEqual(self._resolve("api.host-b.test")[0], self.site_b.pk)
+
+	def test_a_site_id_that_names_no_public_site_is_not_replaced_by_the_address(self):
+		private = self._site("host-priv.test", "api.host-priv.test", public=False)
+		for value in ("999999", "not-a-number", str(private.pk)):
+			with self.subTest(value=value):
+				self.assertEqual(
+					self._resolve("api.host-a.test", {"site_id": value}), (None, True, True)
+				)
+
+	def test_an_address_on_a_sites_private_row_does_not_count(self):
+		CustomSetting.objects.filter(site=self.site_a).update(api_domain="")
+		CustomSetting.objects.create(
+			site=self.site_a, title="A private", api_public=False, api_domain="api.host-a.test"
+		)
+		self.assertEqual(self._resolve("api.host-a.test"), (None, True, True))
+
+	def test_a_private_sites_api_address_never_resolves_to_it(self):
+		self._site("host-priv.test", "api.host-priv.test", public=False)
+		self.assertEqual(self._resolve("api.host-priv.test"), (None, True, True))
+
+	def test_an_address_shared_by_two_public_sites_refuses(self):
+		CustomSetting.objects.update(api_domain="api.shared.test")
+		self.assertEqual(self._resolve("api.shared.test"), (None, True, True))
+
+	def test_site_id_origin_and_referer_all_win_over_the_address(self):
+		cases = [
+			({"params": {"site_id": str(self.site_b.pk)}}, False),
+			({"HTTP_ORIGIN": "https://host-b.test"}, True),
+			({"HTTP_REFERER": "https://host-b.test/page"}, True),
+		]
+		for kwargs, varies in cases:
+			with self.subTest(kwargs=kwargs):
+				self.assertEqual(
+					self._resolve("api.host-a.test", **kwargs), (self.site_b.pk, varies, False)
+				)
+
+	def test_a_sole_public_site_is_served_whatever_the_address(self):
+		CustomSetting.objects.filter(site=self.site_b).update(api_public=False)
+		self.assertEqual(self._resolve("api.host-b.test"), (self.site_a.pk, True, False))
+
+	@override_settings(ALLOWED_HOSTS=["api.host-a.test"])
+	def test_a_disallowed_host_refuses_instead_of_crashing(self):
+		self.assertEqual(self._resolve("api.host-b.test"), (None, True, True))

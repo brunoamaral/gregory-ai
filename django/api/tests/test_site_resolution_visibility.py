@@ -30,7 +30,7 @@ Run with:
 from datetime import timedelta
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.utils.timezone import now
 from organizations.models import Organization, OrganizationUser
 from rest_framework.test import APIClient
@@ -127,6 +127,29 @@ class TwoPublicSitesAmbiguityTest(TestCase):
 			HTTP_REFERER=f"https://{self.site_a.domain}/some/page/",
 		)
 		self.assertEqual(resp.status_code, 200)
+
+	@override_settings(ALLOWED_HOSTS=["*"])
+	def test_api_address_scopes_each_caller_to_its_own_site(self):
+		"""Two public sites on one instance, each with its own API address: a
+		script naming no site gets the site whose address it called, and never
+		the other one's records."""
+		article_b = Articles.objects.create(title="Amb Article B", link="https://amb.example/b")
+		article_b.subjects.add(self.subject_b)
+		article_b.teams.add(self.team_b)
+		for site, host in ((self.site_a, "api.amb-a.test"), (self.site_b, "api.amb-b.test")):
+			CustomSetting.objects.filter(site=site).update(api_domain=host)
+		for host, expected in (
+			("api.amb-a.test", ["Amb Article A"]),
+			("api.amb-b.test", ["Amb Article B"]),
+		):
+			with self.subTest(host=host):
+				resp = self.client.get("/articles/", HTTP_HOST=host)
+				self.assertEqual(resp.status_code, 200)
+				self.assertEqual([a["title"] for a in resp.data["results"]], expected)
+		# /subjects/ has no site_id filter of its own, so only the 400 stops a
+		# wrong id from being answered with the address's site.
+		resp = self.client.get("/subjects/", {"site_id": "999999"}, HTTP_HOST="api.amb-a.test")
+		self.assertEqual(resp.status_code, 400)
 
 	def test_unresolvable_origin_still_400s(self):
 		resp = self.client.get("/articles/", HTTP_ORIGIN="https://not-a-registered-site.example")
