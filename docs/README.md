@@ -56,6 +56,7 @@ walkthrough (read in order); everything else is reference or design material.
 | Doc | What it covers |
 |:----|:---------------|
 | [cookbook.md](cookbook.md) | Recipes for common tasks (pipeline, exports, feeds). |
+| [merging-two-instances.md](merging-two-instances.md) | Moving a second Gregory instance into this one: the `import_instance` command, its rules and the procedure. |
 | [subscriptions.md](subscriptions.md) | Subscription/newsletter system. |
 | [author-outreach.md](author-outreach.md) | One-time author outreach email — campaign modes, eligibility rules, the legitimate-interest balancing test, circuit breakers, and the first-run runbook. |
 | [author-outreach-spec.md](author-outreach-spec.md) | Design spec behind the author outreach feature — the measured data it was sized from, the decisions taken and why, and the alternatives rejected. |
