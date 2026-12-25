@@ -48,11 +48,13 @@ class Key:
 
 	``expr`` is SQL with ``{r}`` for the row, and must be NULL when the row has
 	no such key. ``veto`` is SQL over ``st`` (source) and ``t`` (target) that
-	rejects a match the key alone would make.
+	rejects a match the key alone would make. A ``weak`` key only serves rows no
+	other key has matched, and its matches are listed for a person to check.
 	"""
 
 	expr: str
 	veto: str = "false"
+	weak: bool = False
 
 
 @dataclass(frozen=True)
@@ -78,6 +80,9 @@ class Rule:
 	columns: dict = field(default_factory=dict)
 	# Foreign keys whose row is dropped, not refused, when its target is absent.
 	drop_unmapped: tuple = ()
+	# A foreign key to a record that may have been matched. If that record already
+	# has rows in this table here, they stand, and the imported ones are left out.
+	defer_to: str = ""
 	# Tables to import first although no foreign key says so.
 	after: tuple = ()
 	# SKIP only. SQL over ``s``: rows that must not be left behind.
@@ -109,6 +114,13 @@ def _registry_key(name):
 	return f"nullif(upper({{r}}.identifiers ->> '{name}'), '')"
 
 
+def _link_in_use(table, article, author):
+	"""SQL: source author ``s`` is on an article whose authors will be imported."""
+	return f"""EXISTS (SELECT 1 FROM {{src}}.{table} x WHERE x.{author} = s.author_id AND NOT EXISTS (
+		SELECT 1 FROM {ID_MAP} m JOIN public.{table} t ON t.{article} = m.new_id
+		WHERE m.table_name = 'articles' AND m.outcome = 'matched' AND m.old_id = x.{article}))"""
+
+
 _ORCID = "nullif(upper(right(trim({r}.\"ORCID\"), 19)), '')"
 
 # Someone who had opted out of everything on the other instance, and is an
@@ -136,9 +148,15 @@ _LOCAL = "belongs to the running instance"
 RULES = {
 	# Looked up by name, never copied.
 	"django_content_type": Rule(MAP_ONLY, keys=(Key("{r}.app_label || '.' || {r}.model"),)),
-	"auth_permission": Rule(MAP_ONLY, keys=(Key("{r}.content_type_id || '.' || {r}.codename"),)),
+	"auth_permission": Rule(
+		MAP_ONLY,
+		keys=(Key("{r}.content_type_id || '.' || {r}.codename"),),
+		# Django keeps the content types of models that were since removed.
+		drop_unmapped=("content_type_id",),
+	),
 	# People and organisations.
-	"auth_user": _copy(),
+	# A superuser there was never trusted with this instance's subscribers.
+	"auth_user": _copy(columns={"is_superuser": "false"}),
 	"auth_user_user_permissions": _link(drop_unmapped=("permission_id",)),
 	"organizations_organization": _copy(),
 	"organizations_organizationuser": _link(),
@@ -166,7 +184,7 @@ RULES = {
 	"institutions": _match("nullif({r}.openalex_id, '')"),
 	"mesh_terms": _match("nullif({r}.ui, '')"),
 	"publication_types": _match("nullif({r}.ui, '')"),
-	"gregory_sponsor": _match("nullif({r}.oms_id, '')", "{r}.name"),
+	"gregory_sponsor": _match("nullif({r}.oms_id, '')", "{r}.name", "{r}.slug"),
 	"gregory_sponsoralias": _match("{r}.key"),
 	# Research records.
 	"authors": _match(
@@ -176,26 +194,32 @@ RULES = {
 			"nullif({r}.openalex_id, '')",
 			veto=f"coalesce({_ORCID.format(r='st')} <> {_ORCID.format(r='t')}, false)",
 		),
-		where=(
-			"(EXISTS (SELECT 1 FROM {src}.articles_authors x WHERE x.authors_id = s.author_id)"
-			" OR EXISTS (SELECT 1 FROM {src}.article_authorships x WHERE x.author_id = s.author_id))"
-		),
+		where="("
+		+ _link_in_use("articles_authors", "articles_id", "authors_id")
+		+ " OR "
+		+ _link_in_use("article_authorships", "article_id", "author_id")
+		+ ")",
+		after=("articles",),
 	),
 	"articles": _match(
 		"nullif(lower({r}.doi), '')",
 		"nullif({r}.pmid::text, '')",
 		# "Editorial" is a title many different papers share.
-		Key("{r}.title", veto="coalesce(lower(st.doi) <> lower(t.doi), false)"),
+		Key(
+			"{r}.title",
+			veto="coalesce(lower(st.doi) <> lower(t.doi), false) OR coalesce(st.pmid <> t.pmid, false)",
+			weak=True,
+		),
 		strict=True,
 	),
-	"articles_authors": _link(),
+	"articles_authors": _link(defer_to="articles_id"),
 	"articles_sources": _link(),
 	"articles_subjects": _link(),
 	"articles_teams": _link(),
 	"articles_team_categories": _link(),
 	"articles_publication_types": _link(),
-	"article_authorships": _link(),
-	"article_authorships_institutions": _link(),
+	"article_authorships": _link(defer_to="article_id"),
+	"article_authorships_institutions": _link(drop_unmapped=("articleauthorship_id",)),
 	"article_mesh_headings": _link(),
 	"trials": _match(
 		*(_registry_key(name) for name in ("nct", "euctr", "eudract", "ctis")),
@@ -206,7 +230,7 @@ RULES = {
 	"trials_subjects": _link(),
 	"trials_teams": _link(),
 	"trials_team_categories": _link(),
-	"gregory_trialcountry": _link(),
+	"gregory_trialcountry": _link(defer_to="trial_id"),
 	"article_trial_references": _link(),
 	# Email.
 	"subscribers": _match("nullif(lower(trim({r}.email)), '')"),
@@ -217,15 +241,16 @@ RULES = {
 	# Without these, subscribers are sent everything a second time.
 	"subscriptions_sentarticlenotification": _link(),
 	"subscriptions_senttrialnotification": _link(),
-	"subscriptions_suppressionevent": _copy(
+	"subscriptions_subscribersiteprofile": _link(),
+	"subscriptions_suppressionevent": _link(
 		columns={"deactivated_list_subscription_ids": _REMAPPED_SUBSCRIPTION_IDS},
 		after=("subscriptions_listsubscription",),
 	),
 	# Left behind.
-	"labs": _skip(_REBUILT, unless="s.is_manual"),
-	"lab_memberships": _skip(_REBUILT),
-	"lab_subjects": _skip(_REBUILT),
-	"lab_categories": _skip(_REBUILT),
+	"labs": _skip(_REBUILT, unless="s.is_manual OR coalesce(s.notes, '') <> ''"),
+	"lab_memberships": _skip(_REBUILT, unless="s.source = 'manual'"),
+	"lab_subjects": _skip(_REBUILT, unless="s.is_manual OR s.is_hidden"),
+	"lab_categories": _skip(_REBUILT, unless="s.is_manual OR s.is_hidden"),
 	"medicines": _skip(_SAME),
 	"medicine_events": _skip(_SAME),
 	"ema_sync_state": _skip(_LOCAL),
@@ -268,6 +293,8 @@ class Report:
 	skipped: list = field(default_factory=list)
 	notes: list = field(default_factory=list)
 	sites: list = field(default_factory=list)
+	# nginx lines that keep unsubscribe links in emails already sent working.
+	rewrites: list = field(default_factory=list)
 
 
 def required_migrations():
@@ -459,7 +486,6 @@ class InstanceImport:
 				problems.extend(self._column_problems(table))
 
 		for table, what, sql in (
-			("django_site", "site domain", "lower(s.domain) = lower(t.domain)"),
 			("auth_user", "username", "lower(s.username) = lower(t.username)"),
 			("auth_user", "user email", "s.email <> '' AND lower(s.email) = lower(t.email)"),
 		):
@@ -471,6 +497,12 @@ class InstanceImport:
 				# Never merged: whoever holds the account here would gain the other one's access.
 				if clash:
 					problems.append(f"{clash} {what}(s) already exist here.")
+		if "django_site" in self.source_columns:
+			for (domain,) in self._rows(
+				f"SELECT s.domain FROM {self.src}.django_site s"
+				" JOIN public.django_site t ON lower(s.domain) = lower(t.domain)"
+			):
+				problems.append(f"Both have a site called {domain}.")
 
 		if problems:
 			raise ImportProblem("Nothing was imported:\n  - " + "\n  - ".join(problems))
@@ -513,12 +545,14 @@ class InstanceImport:
 		rule = rule_for(table)
 		result = TableResult(table, source=self._count(table))
 		self._stage(table, rule)
+		if rule.defer_to:
+			self._defer(table, rule.defer_to)
 		dropped = self._check_links(table, rule)
 		staged = self._one("SELECT count(*) FROM stage")
 		result.left_out = result.source - staged
 		if dropped:
 			self.report.notes.append(
-				f"{table}: {dropped} row(s) dropped, they point at something that does not exist here."
+				f"{table}: {dropped} row(s) dropped, they belong to something that was not imported."
 			)
 
 		if rule.action in (MATCH, MAP_ONLY):
@@ -541,17 +575,56 @@ class InstanceImport:
 		counts = dict(self._rows("SELECT __outcome, count(*) FROM stage GROUP BY 1"))
 		result.matched, result.merged = counts.get("matched", 0), counts.get("merged", 0)
 		result.renumbered = self._one("SELECT count(*) FROM stage WHERE __old <> __new")
-		if table == "subscribers":
-			off = self._one(
-				"SELECT count(*) FROM stage st JOIN public.subscribers t ON t.subscriber_id = st.__new"
-				" WHERE st.__outcome = 'matched' AND st.active AND NOT t.active"
-			)
-			if off:
-				self.report.notes.append(
-					f"subscribers: {off} person(s) active there have opted out of everything here. They stay opted out."
-				)
+		self._note(table)
 		self._run("DROP TABLE stage")
 		self.report.tables.append(result)
+
+	def _note(self, table):
+		"""What a person has to know or do about the rows just imported."""
+		note = self.report.notes.append
+		if table == "auth_user":
+			superusers = self._count(table, "s.is_superuser")
+			if superusers:
+				note(
+					f"auth_user: {superusers} superuser(s) there imported without that right."
+					" Grant it in the admin if they should have it here."
+				)
+		elif table == "subscribers":
+			matched = "FROM stage st JOIN public.subscribers t ON t.subscriber_id = st.__new WHERE st.__outcome = 'matched'"
+			off = self._one(f"SELECT count(*) {matched} AND st.active AND NOT t.active")
+			if off:
+				note(
+					f"subscribers: {off} person(s) active there have opted out of everything here. They stay opted out."
+				)
+			tokens = self._one(
+				f"SELECT count(*) {matched} AND st.unsubscribe_token <> t.unsubscribe_token"
+			)
+			if tokens:
+				note(
+					f"subscribers: {tokens} person(s) here already have another unsubscribe token."
+					" The links in emails they were sent before need a redirect, see the guide."
+				)
+		elif table in ("subscriptions_lists", "django_site"):
+			part = "list" if table == "subscriptions_lists" else "site"
+			for old, new in self._rows(
+				"SELECT __old, __new FROM stage WHERE __old <> __new ORDER BY __old"
+			):
+				self.report.rewrites.append(
+					f"rewrite ^(/subscriptions/unsubscribe/[^/]+)/{part}/{old}/$ $1/{part}/{new}/ last;"
+				)
+
+	def _defer(self, table, column):
+		referenced, quoted = self.fks[table][column], self._q(column)
+		kept = self._run(
+			f"DELETE FROM stage st USING {ID_MAP} m WHERE m.table_name = %s AND m.outcome = 'matched'"
+			f" AND m.new_id = st.{quoted}"
+			f" AND EXISTS (SELECT 1 FROM public.{self._q(table)} t WHERE t.{quoted} = st.{quoted})",
+			[referenced],
+		)
+		if kept:
+			self.report.notes.append(
+				f"{table}: {kept} row(s) left out, that record already has its own here."
+			)
 
 	def _data_columns(self, table):
 		"""Columns to write: not the id, and not what Postgres computes itself."""
@@ -609,8 +682,14 @@ class InstanceImport:
 			if count:
 				raise ImportProblem(
 					f"{table}.{column}: {count} row(s) point at a row of {referenced} that was not imported."
+					f" Ids there: {self._ids(f'FROM stage st JOIN {source} ON {lost}')}."
 				)
 		return dropped
+
+	def _ids(self, sql):
+		"""The first few source ids of ``sql``, for a message."""
+		ids = [str(r[0]) for r in self._rows(f"SELECT st.__old {sql} ORDER BY 1 LIMIT 11")]
+		return ", ".join(ids[:10]) + (", ..." if len(ids) > 10 else "")
 
 	def _match(self, table, rule):
 		target, pk = f"public.{self._q(table)}", self._q(self.pk[table])
@@ -619,14 +698,23 @@ class InstanceImport:
 				f"SELECT DISTINCT ON (st.__old) st.__old, t.{pk} AS id FROM stage st JOIN {target} t"
 				f" ON {key.expr.format(r='st')} = {key.expr.format(r='t')} AND NOT ({key.veto})"
 			)
-			if rule.strict:
-				clash = self._one(
-					f"SELECT count(*) FROM stage st JOIN ({pairs} ORDER BY st.__old, t.{pk}) p"
+			if rule.strict and not key.weak:
+				clash = (
+					f"FROM stage st JOIN ({pairs} ORDER BY st.__old, t.{pk}) p"
 					" ON p.__old = st.__old AND st.__new IS NOT NULL AND st.__new <> p.id"
 				)
-				if clash:
+				count = self._one(f"SELECT count(*) {clash}")
+				if count:
 					raise ImportProblem(
-						f"{table}: {clash} row(s) match two different records here. Merge those first."
+						f"{table}: {count} row(s) match two different records here. Merge those first."
+						f" Ids there: {self._ids(clash)}."
+					)
+			if key.weak:
+				for old, new in self._rows(
+					f"{pairs} WHERE st.__new IS NULL ORDER BY st.__old, t.{pk}"
+				):
+					self.report.notes.append(
+						f"{table}: {old} there was matched to {new} here by title alone. Check they are the same."
 					)
 			self._run(
 				f"UPDATE stage SET __new = p.id, __outcome = 'matched' FROM ({pairs}"

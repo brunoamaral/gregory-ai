@@ -23,7 +23,9 @@ from gregory.models import (
 	Authors,
 	Institution,
 	Lab,
+	LabMembership,
 	OrganizationSite,
+	Sponsor,
 	Sources,
 	Subject,
 	Team,
@@ -95,6 +97,7 @@ def _trial(ctx, title, pk=None, **identifiers):
 def build_source():
 	ctx = _build_instance("newcomer")
 	CustomSetting.objects.filter(pk=ctx["setting"].pk).update(postmark_api_token="their-token")
+	User.objects.filter(pk=ctx["user"].pk).update(is_superuser=True, is_staff=True)
 	ctx["user"].user_permissions.add(Permission.objects.get(codename="change_articles"))
 	Sources.objects.create(
 		name="Registry", method="ctgov_api", source_for="trials", subject=ctx["subject"], team=ctx["team"]
@@ -114,6 +117,9 @@ def build_source():
 	article.authors.add(shared, twin, fresh, other_orcid)
 	known = _article(ctx, "Known paper, other title", doi="10.1/KNOWN")
 	known.authors.add(fresh)
+	# On the paper both have, and on no other.
+	known.authors.add(Authors.objects.create(given_name="John", family_name="Smith"))
+	Sponsor.objects.create(name="Acme, Inc.", slug="acme-inc")
 	institution = Institution.objects.create(openalex_id="I1", name="Shared institute")
 	for index, author in enumerate((shared, twin)):
 		authorship = ArticleAuthorship.objects.create(
@@ -131,6 +137,7 @@ def build_source():
 	digest = Lists.objects.create(
 		list_id=40, list_name="Their digest", team=ctx["team"], site=ctx["site"]
 	)
+	Lists.objects.create(list_id=1, list_name="Their other", team=ctx["team"], site=ctx["site"])
 	digest.subjects.add(ctx["subject"])
 	people = {}
 	for name, active in (("both", True), ("optedout", False), ("offhere", True), ("only", True)):
@@ -166,6 +173,12 @@ def _move_to_source_schema():
 		sql(f'CREATE TABLE {SCHEMA}."{table}" (LIKE public."{table}" INCLUDING GENERATED)')
 		sql(f'INSERT INTO {SCHEMA}."{table}" ({columns}) SELECT {columns} FROM public."{table}"')
 	sql(f"CREATE TABLE {SCHEMA}.django_migrations (app text, name text)")
+	# Left by a model that no longer exists, as Django does.
+	sql(f"INSERT INTO {SCHEMA}.django_content_type (id, app_label, model) VALUES (90001, 'gone', 'thing')")
+	sql(
+		f"INSERT INTO {SCHEMA}.auth_permission (id, name, content_type_id, codename)"
+		" VALUES (90002, 'Can add thing', 90001, 'add_thing')"
+	)
 	# Permissions have other ids there, as they would on a separate instance.
 	sql(f"UPDATE {SCHEMA}.auth_permission SET id = id + 100000")
 	sql(f"UPDATE {SCHEMA}.auth_user_user_permissions SET permission_id = permission_id + 100000")
@@ -183,7 +196,11 @@ def build_target():
 	)
 	Institution.objects.create(openalex_id="I0", name="Elsewhere")
 	Institution.objects.create(openalex_id="I1", name="Shared institute")
-	_article(ctx, "Known paper", doi="10.1/known")
+	known = _article(ctx, "Known paper", doi="10.1/known")
+	known.authors.add(Authors.objects.create(given_name="John", family_name="Smith"))
+	Sponsor.objects.create(name="Acme Inc", slug="acme-inc")
+	# Another site here, so that the imported one cannot keep its id.
+	Site.objects.create(domain="second.example", name="second")
 	_trial(ctx, "Resident trial", pk=7, nct="NCT00000099")
 	_trial(ctx, "Shared trial", pk=8, nct="NCT00000002")
 	Lists.objects.create(list_id=1, list_name="Our digest", team=ctx["team"], site=ctx["site"])
@@ -293,6 +310,22 @@ class ImportInstanceTest(TestCase):
 		authorship = ArticleAuthorship.objects.get(article=paper)
 		self.assertEqual(authorship.institutions.get().name, "Shared institute")
 
+	def test_a_paper_both_have_keeps_its_own_authors(self):
+		out = self._run("--commit")
+		self.assertEqual(Articles.objects.get(title="Known paper").authors.count(), 1)
+		self.assertEqual(Authors.objects.filter(family_name="Smith").count(), 1)
+		self.assertIn("articles_authors: 2 row(s) left out", out)
+
+	def test_a_sponsor_with_the_same_slug_is_the_same_sponsor(self):
+		self._run("--commit")
+		self.assertEqual(Sponsor.objects.get().name, "Acme Inc")
+
+	def test_a_superuser_there_is_not_one_here(self):
+		self.assertIn("1 superuser(s) there imported without that right", self._run("--commit"))
+		user = User.objects.get(username="newcomer-owner")
+		self.assertFalse(user.is_superuser)
+		self.assertTrue(user.is_staff)
+
 	def test_an_author_with_no_paper_is_left_out(self):
 		self._run("--commit")
 		self.assertFalse(Authors.objects.filter(family_name="Papers").exists())
@@ -301,6 +334,17 @@ class ImportInstanceTest(TestCase):
 		sql(f"UPDATE {SCHEMA}.articles SET title = 'Known paper' WHERE doi = '10.1/new'")
 		self._run("--commit")
 		self.assertEqual(Articles.objects.filter(title="Known paper").count(), 2)
+
+	def test_same_title_with_another_pubmed_id_is_another_paper(self):
+		sql(f"UPDATE {SCHEMA}.articles SET title = 'Known paper', doi = NULL, pmid = 111 WHERE doi = '10.1/new'")
+		Articles.objects.filter(title="Known paper").update(doi=None, pmid=222)
+		sql(f"UPDATE {SCHEMA}.articles SET pmid = 222 WHERE doi = '10.1/KNOWN'")
+		self._run("--commit")
+		self.assertEqual(Articles.objects.filter(title="Known paper").count(), 2)
+
+	def test_a_match_by_title_alone_is_listed(self):
+		sql(f"UPDATE {SCHEMA}.articles SET title = 'Known paper', doi = NULL WHERE doi = '10.1/KNOWN'")
+		self.assertRegex(self._run(), r"articles: \d+ there was matched to \d+ here by title alone")
 
 	def test_new_records_get_ids_after_the_imported_ones(self):
 		self._run("--commit")
@@ -335,6 +379,31 @@ class ImportInstanceTest(TestCase):
 		self.assertIn("They stay opted out", self._run("--commit"))
 		self.assertFalse(Subscribers.objects.get(email__iexact="offhere@people.example").active)
 
+	def test_old_unsubscribe_links_get_a_rewrite_to_the_new_ids(self):
+		out = self._run("--commit")
+		new_list = Lists.objects.get(list_name="Their other").pk
+		new_site = Site.objects.get(domain="newcomer.example").pk
+		old_site = sql(
+			"SELECT old_id FROM import_log.id_map WHERE table_name = 'django_site' AND new_id = %s",
+			[new_site],
+		)[0][0]
+		self.assertIn(f"/list/1/$ $1/list/{new_list}/ last;", out)
+		self.assertNotIn("/list/40/", out)
+		self.assertIn(f"/site/{old_site}/$ $1/site/{new_site}/ last;", out)
+
+	def test_a_person_with_another_token_here_is_reported(self):
+		self.assertIn("3 person(s) here already have another unsubscribe token", self._run())
+
+	def test_an_event_both_received_is_kept_once(self):
+		SuppressionEvent.objects.create(
+			email="only@people.example",
+			record_type="SubscriptionChange",
+			suppress_sending=True,
+			changed_at="2026-01-01T00:00:00Z",
+		)
+		self._run("--commit")
+		self.assertEqual(SuppressionEvent.objects.count(), 1)
+
 	def test_a_suppression_event_points_at_the_new_subscription(self):
 		self._run("--commit")
 		event = SuppressionEvent.objects.get()
@@ -353,6 +422,18 @@ class ImportInstanceTest(TestCase):
 		sql(f"CREATE TABLE {SCHEMA}.brand_new AS SELECT 1 AS id")
 		self._refused("brand_new: 1 row")
 
+	def test_a_site_both_have_is_named(self):
+		sql(f"UPDATE {SCHEMA}.django_site SET domain = 'Resident.example'")
+		self._refused("Both have a site called Resident.example")
+
+	def test_a_lab_member_added_by_hand_stops_it(self):
+		author = Authors.objects.create(given_name="By", family_name="Hand")
+		membership = LabMembership.objects.create(author=author, source="manual")
+		names = ", ".join(f'"{f.column}"' for f in LabMembership._meta.local_fields)
+		sql(f"INSERT INTO {SCHEMA}.lab_memberships ({names}) SELECT {names} FROM public.lab_memberships")
+		membership.delete()
+		self._refused("lab_memberships: 1 row.* must not be left behind")
+
 	def test_a_manual_lab_stops_it(self):
 		columns = [f.column for f in Lab._meta.local_fields]
 		lab = Lab.objects.create(name="By hand", is_manual=True)
@@ -366,7 +447,7 @@ class ImportInstanceTest(TestCase):
 		sql(
 			f"INSERT INTO {SCHEMA}.trials_sources (id, trials_id, sources_id) VALUES (1, 5000, 12345)"
 		)
-		self._refused("trials_sources.sources_id: 1 row")
+		self._refused("trials_sources.sources_id: 1 row.*Ids there: 1")
 
 	def test_a_trial_matching_two_records_stops_it(self):
 		sql(
@@ -374,7 +455,7 @@ class ImportInstanceTest(TestCase):
 			WHERE trial_id = 5001"""
 		)
 		_trial(self.resident, "Second half", ctis="2024-1")
-		self._refused("trials: 1 row.* match two different records")
+		self._refused("trials: 1 row.* match two different records.*Ids there: 5001")
 
 	def test_a_user_who_exists_here_stops_it(self):
 		sql(f"UPDATE {SCHEMA}.auth_user SET username = 'Resident-Owner'")

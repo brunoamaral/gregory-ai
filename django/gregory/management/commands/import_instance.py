@@ -68,6 +68,12 @@ class Command(BaseCommand):
 		out("\nSites:")
 		for domain, old_id, new_id, articles, trials in report.sites:
 			out(f"  {domain}: site {old_id} is now site {new_id}, {articles} articles and {trials} trials in scope")
+		if report.rewrites:
+			out("\nUnsubscribe links in old emails need these lines in nginx, on the old API address only:")
+			for line in report.rewrites:
+				out(f"  {line}")
+			if not commit:
+				out("  (the numbers can change until the real import)")
 		if commit:
 			out(self.style.SUCCESS(f"\nImported. Old and new ids are in {ID_MAP}."))
 		else:
