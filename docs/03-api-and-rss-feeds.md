@@ -394,7 +394,8 @@ An anonymous request is scoped to exactly one site's `scope_subjects`, resolved 
 1. **`?site_id=`** — used if it names an *API public* site.
 2. **`Origin` header** — resolved to a Site by domain (exact match, then one subdomain level stripped), used if that site is *API public*.
 3. **`Referer` header** — same, for the cases where a browser sends this instead of `Origin`.
-4. **The public union, if unambiguous.** The union of every *API public* site's scope is data anyone may already read, so it is served automatically whenever it comes from **zero or one** site — zero means an empty scope, one means the union just *is* that site's scope. **Two or more *API public* sites and nothing above resolved one of them → `400`**, naming the sites the caller could ask for instead:
+4. **The public union, if unambiguous.** The union of every *API public* site's scope is data anyone may already read, so it is served automatically whenever it comes from **zero or one** site — zero means an empty scope, one means the union just *is* that site's scope. With two or more, the next step decides.
+5. **The API address the request was made to**: used when it is the *API domain* (`api_domain`, in the site's settings) of exactly one *API public* site. So on an instance where each public site has its own API address, a script that names no site gets the site whose address it called. **If this names no site either → `400`**, listing the sites the caller could ask for instead:
 
    ```json
    {"error": "No site could be determined for this request.",
@@ -402,7 +403,7 @@ An anonymous request is scoped to exactly one site's `scope_subjects`, resolved 
     "public_sites": [{"site_id": 3, "domain": "brain-regeneration.com", "name": "Brain Regeneration"}]}
    ```
 
-   This project has exactly one *API public* site today, so step 4 always resolves and the `400` never fires in practice — it exists for the moment a second one is onboarded, so an anonymous caller never silently receives two sites' content blended into one response.
+   On an instance with one *API public* site, step 4 always resolves and neither step 5 nor the `400` is reached. They exist for an instance with several, so an anonymous caller never silently receives two sites' content blended into one response.
 
 Only *API public* sites are candidates at every step, which is what makes trusting the client-controlled `Origin`/`Referer` headers safe: resolution can only ever **narrow** to a public site, never grant a private one's scope by a caller merely claiming to come from it.
 
@@ -645,7 +646,7 @@ Trials still carry editorial content **per organisation**, and each trial entry 
 ```
 
 - `editorial` is always a list, sorted by site id (articles) or organisation id (trials). When the site or organisation has no content for a record, its fields are `null`. When the caller has no editorial site or organisation, the list is `[]`.
-- **Which site** (articles) is decided by the caller, never by a parameter: an API key gets its own site, a logged-in user gets every site owned by an organisation they belong to, and an anonymous caller gets the `api_public` site resolved from `?site_id=`, `Origin`, `Referer` or the single public site (see [Resolving a site for an anonymous caller](#resolving-a-site-for-an-anonymous-caller)). An API key whose site is missing, or belongs to a different organisation, gets `[]`. `?team_id=` has no effect, and there is no way to request another site's content.
+- **Which site** (articles) is decided by the caller, never by a parameter: an API key gets its own site, a logged-in user gets every site owned by an organisation they belong to, and an anonymous caller gets the `api_public` site resolved from `?site_id=`, `Origin`, `Referer`, the single public site or the API address called (see [Resolving a site for an anonymous caller](#resolving-a-site-for-an-anonymous-caller)). An API key whose site is missing, or belongs to a different organisation, gets `[]`. `?team_id=` has no effect, and there is no way to request another site's content.
 - **Which organisation** (trials) follows the same rule: an API key gets its own organisation, a logged-in user gets every organisation they belong to, and an anonymous caller gets the organisation that owns the resolved site.
 - Anonymous and API-key callers get 0 or 1 entries; a logged-in user whose organisations own two sites gets 2 on articles.
 - `?include=` is a comma-separated list; `editorial` is the value for articles and trials. `claims` is also accepted but does something only on a single patent (see [Patents](#patents)), and `lab` only on the author endpoints (see [Author lab include](#author-lab-include)); on other endpoints they are ignored. An unknown value returns 400.

@@ -395,7 +395,7 @@ Editorial content is the `takeaways` and `summary_plain_english` of a record. Ar
 |:-------|:--------------------------------------------|:------------------------|
 | Valid API key | The key's site (none if it has no site, or one owned by another organisation) | The key's organisation |
 | Logged-in user | Every site owned by an organisation the user belongs to | Every organisation the user belongs to |
-| Anonymous | The `api_public` site resolved from `?site_id=`, `Origin`, `Referer`, or the single public site | The organisation that owns that site |
+| Anonymous | The `api_public` site resolved from `?site_id=`, `Origin`, `Referer`, the single public site, or the API address called | The organisation that owns that site |
 | Anonymous, no `api_public` site | None (`editorial: []`) | None |
 
 The same rule decides where `POST /articles/edit/` writes (the key's site) and which text a newsletter carries (the site its List is sent for, or the organisation's default site when that site isn't one the organisation owns). `get_takeaways` and `import_articles_from_api` write a copy to every site of the organisation.

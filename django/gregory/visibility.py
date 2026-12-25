@@ -262,8 +262,8 @@ def visible_subject_ids(request) -> set[int]:
 	        site -- served automatically when that union is UNAMBIGUOUS:
 	        empty (no ``api_public`` site exists -- an empty scope, not an
 	        error) or exactly one site (it then just IS that site's scope).
-	        Two or more ``api_public`` sites and nothing named which one
-	        raises ``NoSiteResolvedError`` (a DRF 400 whose body names the
+	        With two or more, the one whose ``api_domain`` is the host the
+	        request was made to; if none is, it raises ``NoSiteResolvedError`` (a DRF 400 whose body names the
 	        public sites the caller could ask for instead) -- THAT is what
 	        must fail closed, because serving "everything public" there
 	        would silently blend more than one site's content into one
