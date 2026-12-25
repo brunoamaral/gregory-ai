@@ -133,6 +133,17 @@ def public_sites() -> list[dict]:
 	return result
 
 
+def bare_hostname(value) -> str:
+	"""The lowercase host in a hand-typed address, or "" if there is none."""
+	value = (value or "").strip()
+	if "://" not in value:
+		value = f"//{value}"
+	try:
+		return urlparse(value).hostname or ""
+	except ValueError:
+		return ""
+
+
 def _public_site_id_for_api_host(request) -> int | None:
 	"""The one ``api_public`` site whose ``api_domain`` is the host this
 	request was made to, or None.
@@ -144,17 +155,8 @@ def _public_site_id_for_api_host(request) -> int | None:
 	"""
 	from sitesettings.models import CustomSetting
 
-	def _hostname(value) -> str:
-		value = (value or "").strip()
-		if "://" not in value:
-			value = f"//{value}"
-		try:
-			return urlparse(value).hostname or ""
-		except ValueError:
-			return ""
-
 	try:
-		host = _hostname(request.get_host())
+		host = bare_hostname(request.get_host())
 	except DisallowedHost:
 		return None
 	if not host:
@@ -164,7 +166,7 @@ def _public_site_id_for_api_host(request) -> int | None:
 		for site_id, api_domain in CustomSetting.objects.filter(
 			api_public=True
 		).values_list("site_id", "api_domain")
-		if _hostname(api_domain) == host
+		if bare_hostname(api_domain) == host
 	}
 	return site_ids.pop() if len(site_ids) == 1 else None
 
