@@ -14,11 +14,21 @@
 
 2. **Run it again with `--commit`.** It ends with what is left to do, and links to the admin pages.
 
-3. **Set up the server:** DNS, certificates and nginx for `api.example.org`, and `gregory-ai.example.org` if the tenant will use the research assistant. Add the API address to `EXTRA_ALLOWED_HOSTS` in `.env`, then run `docker compose up -d gregory`. This makes every site on the server unavailable for about a minute.
+3. **Set up the server:** DNS, certificates and nginx for `api.example.org`, and `gregory-ai.example.org` if the tenant will use the research assistant. In `.env`, add the API address to `EXTRA_ALLOWED_HOSTS`. If the tenant's website reads the API from the browser, also add it to `CORS_ALLOWED_ORIGINS`, with its scheme (`https://example.org`): a bare domain stops the whole app from starting. Then run `docker compose up -d gregory`. This makes every site on the server unavailable for about a minute.
 
 4. **In the admin,** enter the Postmark token and any ORCID keys, then add people, subjects, sources and email lists. The command takes no secrets, so none end up in the shell history.
 
-5. **Go live.** Put the subjects in the site's scope and switch on the public API in the site's settings.
+   Enter the Postmark token before adding email lists. Without it, the tenant's emails go out through the organisation's Postmark account, or this server's own.
+
+5. **Point the tenant's Postmark webhook at this server,** as described in [Install](01-install.md). Without it, bounces and opt-outs are lost.
+
+6. **For the research assistant,** give the site its starting prompts, using the site number `add_tenant` printed:
+
+   ```bash
+   docker exec gregory python manage.py seed_mcp_prompts --site <id>
+   ```
+
+7. **Go live.** First check that every site already public has its *API domain* filled in. With two or more public sites, a caller that doesn't say which one it wants is told apart by the address it used, and gets an error if that matches none. Then put the subjects in the new site's scope and switch on the public API in its settings.
 
 The scheduled jobs cover every site, so they need no change.
 
@@ -26,11 +36,11 @@ The scheduled jobs cover every site, so they need no change.
 
 | Option | Meaning |
 |:--|:--|
-| `--domain` | The tenant's own domain, without `https://` or `api.` |
+| `--domain` | The tenant's own domain, without `https://`, `www.` or `api.` |
 | `--name` | Name of the organisation |
 | `--admin-email` | Contact address saved in the site's settings |
 | `--title` | Name of the site, also used in its emails. Two sites cannot share one. Default: the same as `--name` |
-| `--team` | Team name. Default: the same as `--name` |
+| `--team` | Team name. Default: the same as `--name`. An organisation that already has a team gets no new one unless you pass this |
 | `--api-domain` | Address of the API. Default: `api.<domain>` |
 | `--existing-organization` | Add the site to the organisation called `--name`, which must already exist. Give the new site its own `--title` |
 | `--commit` | Keep the result |
@@ -43,5 +53,8 @@ It stops when:
 
 - the organisation name is already in use, unless you pass `--existing-organization`. Joining it by accident would show the tenant's data to that organisation's people
 - the site already belongs to a different organisation
-- another site already uses the same API address
-- the team exists but is inactive
+- the site exists with settings or other data but belongs to no organisation. Its subjects or lists could be someone else's, so link it to its organisation in the admin first
+- the site is stored in a form Gregory can't look up, such as `Example.org`
+- the domain is part of another organisation's site, such as `news.example.org` when `example.org` is a site
+- another site already uses the domain or the API address
+- the organisation or the team is inactive

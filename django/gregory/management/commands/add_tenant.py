@@ -28,8 +28,8 @@ from django.urls import reverse
 from django.utils.text import slugify
 from organizations.models import Organization
 
-from gregory.models import OrganizationSite, Team
-from gregory.site_resolution import bare_hostname
+from gregory.models import OrganizationApiSettings, OrganizationSite, Team
+from gregory.site_resolution import bare_hostname, find_site_by_domain
 from sitesettings.models import CustomSetting
 
 _LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
@@ -53,7 +53,7 @@ class Command(BaseCommand):
 			"--admin-email", required=True, help="Contact address saved in the site's settings."
 		)
 		parser.add_argument("--title", help="Name of the site, also used in its emails. Default: the same as --name.")
-		parser.add_argument("--team", help="Team name. Default: the same as --name.")
+		parser.add_argument("--team", help="Team name. Default: the same as --name, or none if the organisation has a team.")
 		parser.add_argument("--api-domain", help="Address of the API. Default: api.<domain>.")
 		parser.add_argument(
 			"--existing-organization",
@@ -66,26 +66,28 @@ class Command(BaseCommand):
 
 	def handle(self, *args, **options):
 		domain = self._domain(options["domain"], "--domain")
-		for prefix in ("api", settings.MCP_EDITOR_HOST_PREFIX):
+		for prefix in ("www", "api", settings.MCP_EDITOR_HOST_PREFIX):
 			if domain.startswith(f"{prefix}."):
 				raise CommandError(
 					f"--domain is the tenant's own domain, without '{prefix}.': {domain[len(prefix) + 1:]}"
 				)
-		api_domain = self._domain(options["api_domain"] or f"api.{domain}", "--api-domain")
+		api_domain = self._domain(options["api_domain"] or f"api.{domain}", "--api-domain", 253)
 		name = options["name"].strip()
 		title = (options["title"] or name).strip()
 		team_name = (options["team"] or name).strip()
-		if not name or not title or not team_name:
-			raise CommandError("--name, --title and --team cannot be blank.")
+		admin_email = options["admin_email"].strip()
+		if not name or not title or not team_name or not admin_email:
+			raise CommandError("--name, --title, --team and --admin-email cannot be blank.")
 
 		self.rows = []
 		try:
 			with transaction.atomic():
-				site = self._site(domain, title)
+				site = self._site(domain, title, name, options["existing_organization"])
 				organization = self._organization(site, name, domain, options["existing_organization"])
-				self._team(organization, team_name, domain)
+				self._team(organization, team_name, domain, bool(options["team"]))
 				self._link(organization, site)
-				custom = self._settings(site, title, api_domain, options["admin_email"].strip())
+				custom = self._settings(site, title, api_domain, admin_email)
+				switched_on = self._switched_on(site, organization)
 				if not options["commit"]:
 					transaction.set_rollback(True)
 		except ValidationError as exc:
@@ -93,11 +95,13 @@ class Command(BaseCommand):
 		except IntegrityError as exc:
 			first_line = str(exc).strip().splitlines()[0]
 			raise CommandError(f"Nothing was saved. The database refused it: {first_line}") from None
-		self._print(site, organization, custom, options["commit"])
+		self._print(site, organization, custom, switched_on, options["commit"])
 
-	def _domain(self, value, option):
+	def _domain(self, value, option, max_length=100):
 		value = value.strip().lower()
-		if len(value) > 100 or not _DOMAIN_RE.fullmatch(value):
+		if len(value) > max_length:
+			raise CommandError(f"{option} is too long: {max_length} characters at most.")
+		if not _DOMAIN_RE.fullmatch(value):
 			raise CommandError(
 				f"{option} must be a plain domain such as example.org, with no https://, port or path."
 			)
@@ -121,22 +125,59 @@ class Command(BaseCommand):
 			slug, n = f"{base}-{n}", n + 1
 		return slug
 
-	def _site(self, domain, title):
-		site = Site.objects.filter(domain__iexact=domain).first()
-		if site:
+	def _site(self, domain, title, name, use_existing):
+		matches = [s for s in Site.objects.all() if bare_hostname(s.domain) == domain]
+		if len(matches) > 1:
+			raise CommandError(f"Several sites have the domain {domain}. Remove the extra ones in the admin first.")
+		if matches:
+			site = matches[0]
+			if site.domain != domain:
+				# Requests are matched to a site by its exact domain, in lower case.
+				raise CommandError(
+					f"Site {site.pk} is stored as '{site.domain}', so Gregory cannot find it. "
+					f"Change it to {domain} in the admin first."
+				)
+			if not OrganizationSite.objects.filter(site=site).exists() and self._in_use(site):
+				# Its subjects or lists may be someone else's, and would come with it.
+				raise CommandError(
+					f"{domain} exists and has settings or other data, but belongs to no organisation. "
+					"Check whose it is, and link it to its organisation in the admin first."
+				)
 			return self._keep("Site", site, site.domain)
+
+		# A subdomain without a site of its own counts as its parent's, so a new
+		# site there takes those requests away from the parent.
+		parent = find_site_by_domain(domain)
+		if parent:
+			link = OrganizationSite.objects.filter(site=parent).select_related("organization").first()
+			if not use_existing or not link or not self._same(link.organization.name, name):
+				raise CommandError(f"{domain} is part of {parent.domain}, which is already a site here.")
+		for other in CustomSetting.objects.select_related("site"):
+			if bare_hostname(other.api_domain) == domain:
+				raise CommandError(f"{domain} is already the API address of {other.site.domain}.")
 		return self._create("Site", Site(domain=domain, name=title[:50]), domain)
+
+	def _in_use(self, site):
+		"""Whether any record of any kind points at the site."""
+		return any(
+			rel.related_model._base_manager.filter(**{rel.field.name: site}).exists()
+			for rel in Site._meta.get_fields(include_hidden=True)
+			if rel.auto_created and rel.is_relation
+		)
+
+	def _same(self, a, b):
+		return a.strip().lower() == b.strip().lower()
 
 	def _organization(self, site, name, domain, use_existing):
 		link = OrganizationSite.objects.filter(site=site).select_related("organization").first()
 		if link:
-			if link.organization.name.strip().lower() != name.lower():
+			if not self._same(link.organization.name, name):
 				raise CommandError(
 					f"{site.domain} already belongs to another organisation, '{link.organization.name}'."
 				)
 			return self._keep("Organisation", link.organization, link.organization.name)
 
-		found = list(Organization.objects.filter(name__iexact=name)[:2])
+		found = [o for o in Organization.objects.all() if self._same(o.name, name)]
 		if found and not use_existing:
 			# Joining it would show this tenant's data to that organisation's people.
 			raise CommandError(
@@ -149,6 +190,8 @@ class Command(BaseCommand):
 					f"--existing-organization needs exactly one organisation called '{name}'; "
 					f"there {'are several' if found else 'is none'}."
 				)
+			if not found[0].is_active:
+				raise CommandError(f"The organisation '{found[0].name}' is inactive. Reactivate it in the admin first.")
 			return self._keep("Organisation", found[0], found[0].name)
 		slug = self._slug(Organization.objects, name, domain)
 		organization = self._create("Organisation", Organization(name=name, slug=slug), name)
@@ -159,7 +202,12 @@ class Command(BaseCommand):
 			organization.save()
 		return organization
 
-	def _team(self, organization, name, domain):
+	def _team(self, organization, name, domain, named):
+		if not named:
+			# Teams may have been renamed since, so any active one will do.
+			team = Team.objects.filter(organization=organization).order_by("pk").first()
+			if team:
+				return self._keep("Team", team, team.name)
 		team = Team.all_objects.filter(organization=organization, name__iexact=name).first()
 		if team:
 			if not team.is_active:
@@ -174,9 +222,10 @@ class Command(BaseCommand):
 		link = OrganizationSite.objects.filter(organization=organization, site=site).first()
 		if link:
 			return self._keep("Site link", link, str(link))
-		# An organisation has one default site; the first one it gets is that one.
-		has_default = OrganizationSite.objects.filter(organization=organization, is_default=True).exists()
-		link = OrganizationSite(organization=organization, site=site, is_default=not has_default)
+		# Only the first site becomes the default: with none marked, the oldest one
+		# is used, and marking this one would move the organisation's lists to it.
+		has_sites = OrganizationSite.objects.filter(organization=organization).exists()
+		link = OrganizationSite(organization=organization, site=site, is_default=not has_sites)
 		return self._create("Site link", link, str(link))
 
 	def _settings(self, site, title, api_domain, admin_email):
@@ -189,6 +238,9 @@ class Command(BaseCommand):
 		for other in CustomSetting.objects.select_related("site"):
 			if bare_hostname(other.api_domain) == api_domain:
 				raise CommandError(f"{api_domain} is already the API address of {other.site.domain}.")
+		for other in Site.objects.exclude(pk=site.pk):
+			if bare_hostname(other.domain) == api_domain:
+				raise CommandError(f"{api_domain} is already the domain of another site.")
 		custom = CustomSetting(
 			site=site,
 			title=title,
@@ -200,28 +252,32 @@ class Command(BaseCommand):
 		)
 		return self._create("Site settings", custom, title)
 
-	def _print(self, site, organization, custom, commit):
+	def _switched_on(self, site, organization):
+		"""What the public can already see, when some of the records existed before."""
+		flags = (
+			("API", "api_public"),
+			("RSS", "rss_enabled"),
+			("research assistant", "mcp_enabled"),
+			("sitemap", "generate_sitemap"),
+		)
+		rows = CustomSetting.objects.filter(site=site)
+		found = [label for label, field in flags if rows.filter(**{field: True}).exists()]
+		if OrganizationApiSettings.objects.filter(organization=organization, make_api_public=True).exists():
+			found.append("the organisation's own details")
+		return found
+
+	def _print(self, site, organization, custom, switched_on, commit):
 		out = self.stdout.write
 		for state, kind, label in self.rows:
 			out(f"  {state:<14}{kind:<15}{label}")
+		if switched_on:
+			out(self.style.WARNING(f"\nAlready switched on: {', '.join(switched_on)}."))
 
 		if not commit:
 			out(self.style.SUCCESS("\nDry run: nothing was saved. Add --commit to keep it."))
 			return
-
-		open_to_public = [
-			label
-			for label, on in (
-				("API", custom.api_public),
-				("RSS", custom.rss_enabled),
-				("research assistant", custom.mcp_enabled),
-			)
-			if on
-		]
-		if open_to_public:
-			out(self.style.WARNING(f"\nSaved. Already switched on for this site: {', '.join(open_to_public)}."))
-		else:
-			out(self.style.SUCCESS(f"\nSaved. {site.domain} is site {site.pk}, and nothing in it is public."))
+		closed = "" if switched_on else ", and nothing in it is public"
+		out(self.style.SUCCESS(f"\nSaved. {site.domain} is site {site.pk}{closed}."))
 
 		site_page = reverse("admin:sites_site_change", args=[site.pk])
 		org_page = reverse("admin:organizations_organization_change", args=[organization.pk])
@@ -229,7 +285,10 @@ class Command(BaseCommand):
 		api_host = bare_hostname(custom.api_domain)
 		if api_host and not validate_host(api_host, settings.ALLOWED_HOSTS):
 			out(f"  - Add {api_host} to EXTRA_ALLOWED_HOSTS in .env, then: docker compose up -d gregory")
-		out(f"  - Enter the Postmark token: {site_page}")
+		out(f"  - If its website reads the API from the browser, add https://{site.domain} to CORS_ALLOWED_ORIGINS too")
+		out(f"  - Enter the Postmark token before adding email lists: {site_page}")
+		out("  - Point the Postmark webhook at this server")
 		out(f"  - Enter the ORCID keys, if used: {org_page}")
 		out("  - Add the people, subjects, sources and email lists")
+		out(f"  - For the research assistant: manage.py seed_mcp_prompts --site {site.pk}")
 		out(f"  - Put the subjects in the site's scope, then switch on the public API: {site_page}")

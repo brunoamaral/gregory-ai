@@ -10,6 +10,7 @@ from organizations.models import Organization
 from gregory.models import OrganizationApiSettings, OrganizationSite, Sources, Subject, Team
 from gregory.site_resolution import public_sites
 from sitesettings.models import CustomSetting
+from subscriptions.models import Lists
 
 ARGS = {"domain": "example.org", "name": "Example Trust", "admin_email": "someone@example.org"}
 
@@ -81,16 +82,73 @@ class AddTenantTests(TestCase):
 		self.assertNotIn("  new ", out)
 		custom = CustomSetting.objects.get(site__domain="example.org")
 		self.assertEqual((custom.title, custom.admin_email, custom.api_public), ("Edited", "edited@example.org", True))
-		self.assertIn("Already switched on for this site: API", out)
+		self.assertIn("Already switched on: API", out)
 		self.assertNotIn("nothing in it is public", out)
 
-	def test_fills_in_what_is_missing(self):
-		site = Site.objects.create(domain="Example.org", name="Kept")
+	def test_uses_a_bare_site_that_is_already_there(self):
+		site = Site.objects.create(domain="example.org", name="Kept")
 		run()
 		site.refresh_from_db()
-		self.assertEqual((site.domain, site.name), ("Example.org", "Kept"))
+		self.assertEqual(site.name, "Kept")
 		self.assertEqual(site.organization_sites.get().organization.name, "Example Trust")
 		self.assertTrue(CustomSetting.objects.filter(site=site).exists())
+
+	def test_unowned_site_with_data_is_refused(self):
+		site = Site.objects.create(domain="example.org", name="Whose")
+		custom = CustomSetting.objects.create(site=site, title="Whose")
+		self._refused("belongs to no organisation")
+		custom.delete()
+		other = Organization.objects.create(name="Other")
+		team = Team.objects.create(organization=other, name="Other", slug="other")
+		Lists.objects.create(list_name="Other's list", team=team, site=site)
+		self._refused("belongs to no organisation")
+
+	def test_site_stored_in_a_form_that_is_never_found_is_refused(self):
+		for stored in ("Example.org", "example.org:443", "https://example.org"):
+			with self.subTest(stored=stored):
+				site = Site.objects.create(domain=stored, name="Stored")
+				self._refused("Gregory cannot find it")
+				site.delete()
+
+	def test_subdomain_of_another_site_is_refused(self):
+		run()
+		self._refused("is part of example.org", domain="news.example.org", name="Someone Else")
+		run(domain="news.example.org", title="News", existing_organization=True)
+		self.assertEqual(Site.objects.get(domain="news.example.org").organization_sites.get().organization.name, "Example Trust")
+
+	def test_existing_organisation_keeps_its_default_site(self):
+		org = Organization.objects.create(name="Example Trust")
+		old = Site.objects.create(domain="old.example", name="Old")
+		OrganizationSite.objects.create(organization=org, site=old, is_default=False)
+		run(existing_organization=True)
+		self.assertFalse(org.organization_sites.filter(is_default=True).exists())
+
+	def test_inactive_organisation_is_refused(self):
+		Organization.objects.create(name="Example Trust", is_active=False)
+		self._refused("is inactive", existing_organization=True)
+
+	def test_organisation_name_is_compared_without_spaces(self):
+		Organization.objects.create(name=" Example Trust ")
+		self._refused("already an organisation")
+
+	def test_renamed_team_is_not_created_again(self):
+		run()
+		Team.objects.filter(slug="example-trust").update(name="Editors")
+		self.assertNotIn("  new ", run())
+		run(team="Second")
+		self.assertEqual(Team.objects.filter(organization__name="Example Trust").count(), 2)
+
+	def test_says_what_is_already_public(self):
+		run()
+		org = Organization.objects.get(name="Example Trust")
+		custom = CustomSetting.objects.get(site__domain="example.org")
+		CustomSetting.objects.filter(pk=custom.pk).update(generate_sitemap=True)
+		CustomSetting.objects.create(site=custom.site, title="Second row", api_public=True)
+		OrganizationApiSettings.objects.filter(organization=org).update(make_api_public=True)
+		for commit in (False, True):
+			out = run(commit=commit)
+			self.assertIn("Already switched on: API, sitemap, the organisation's own details", out)
+			self.assertNotIn("nothing in it is public", out)
 
 	def test_does_not_join_an_existing_organisation_silently(self):
 		Organization.objects.create(name="EXAMPLE trust", slug="other")
@@ -122,6 +180,12 @@ class AddTenantTests(TestCase):
 		CustomSetting.objects.create(site=site, title="Other", api_domain="https://API.example.org/")
 		self._refused("already the API address of other.example")
 
+	def test_address_of_another_site_is_refused(self):
+		site = Site.objects.create(domain="other.example", name="Other")
+		CustomSetting.objects.create(site=site, title="Other", api_domain="data.third.example")
+		self._refused("already the domain of another site", api_domain="other.example")
+		self._refused("already the API address of other.example", domain="data.third.example")
+
 	def test_inactive_team_is_refused(self):
 		run()
 		Team.objects.get(slug="example-trust").delete()
@@ -140,6 +204,11 @@ class AddTenantTests(TestCase):
 		team = Team.objects.get(name="研究")
 		self.assertEqual((team.slug, team.organization.slug), ("example-org", "example-org"))
 
+	def test_long_domain(self):
+		domain = "a." * 48 + "org"
+		run(domain=domain)
+		self.assertEqual(CustomSetting.objects.get(site__domain=domain).api_domain, f"api.{domain}")
+
 	def test_long_name(self):
 		name = "A very long name " * 8
 		run(name=name)
@@ -150,11 +219,14 @@ class AddTenantTests(TestCase):
 			with self.subTest(domain=domain):
 				self._refused("must be a plain domain", domain=domain)
 		self._refused("without 'api.': example.org", domain="api.example.org")
+		self._refused("without 'www.': example.org", domain="www.example.org")
+		self._refused("--domain is too long", domain="a." * 60 + "org")
 		self._refused("without 'gregory-ai.': example.org", domain="gregory-ai.example.org")
 		self._refused("--api-domain must be", api_domain="https://api.example.org")
 
 	def test_bad_email_is_refused(self):
 		self._refused("valid email", admin_email="nobody")
+		self._refused("cannot be blank", admin_email=" ")
 
 	def test_blank_name_is_refused(self):
 		self._refused("cannot be blank", name="  ")
