@@ -511,9 +511,14 @@ class InstanceImport:
 		ours, theirs = self.target_columns.get(table), self.source_columns[table]
 		if ours is None:
 			return [f"{table}: does not exist here."]
-		differing = sorted(
-			c for c in set(ours) | set(theirs) if ours.get(c, (0,))[0] != theirs.get(c, (0,))[0]
-		)
+
+		def kind(columns, name):
+			# An old instance can have int4 ids where a newer one has int8. Postgres
+			# converts between them, and refuses a number that does not fit.
+			found = columns.get(name, (None,))[0]
+			return "integer" if found in ("int2", "int4", "int8") else found
+
+		differing = sorted(c for c in set(ours) | set(theirs) if kind(ours, c) != kind(theirs, c))
 		if differing:
 			return [f"{table}: columns differ ({', '.join(differing)})."]
 		if table not in self.pk:
