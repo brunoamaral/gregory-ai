@@ -2,7 +2,7 @@
 
 > Audience: operators configuring a multi-tenant GregoryAI instance.
 
-GregoryAI supports a multi-tenant structure where content, credentials, and email sending can be scoped at the **Organisation** or **Team** level. This document explains how to configure each layer and how the system resolves which settings to use when sending emails.
+GregoryAI supports a multi-tenant structure where content belongs to an **Organisation** or **Team**, and email sending and credentials are set per **Site** or **Organisation**. This document explains how to configure each layer and how the system resolves which settings to use when sending emails.
 
 ---
 
@@ -11,11 +11,10 @@ GregoryAI supports a multi-tenant structure where content, credentials, and emai
 | Entity | Description |
 |---|---|
 | **Organisation** | Top-level grouping (provided by `django-organizations`). Owns teams, credentials, and sites. |
-| **Team** | Belongs to one Organisation. Owns subjects, sources, and optionally its own credentials. |
+| **Team** | Belongs to one Organisation. Owns subjects and sources. |
 | **Site** | A Django `sites` framework entry (`domain` + `name`). Used as the base URL for email sender addresses. |
 | **CustomSetting** | Per-site settings: site title, email footer, admin email, sender email prefix, whether the site publishes author profile pages, `scope_subjects` (what the site owns for anonymous API/RSS visibility) and `api_public` (whether that scope is visible to anonymous API callers), `rss_enabled` (whether the site serves [RSS feeds](03-api-and-rss-feeds.md#rss-feeds) at `/feed/sites/{site_id}/...`, scoped to `scope_subjects` regardless of `api_public`), the [sitemap](03-api-and-rss-feeds.md#sitemaps) switches (master switch, curated subjects, articles-relevant-only, include trials, trial recruitment statuses), the export/about metadata (description, contact email, data licence, citation) shown on the "About this file" sheet of `export_trials_xlsx` and `export_patents_xlsx` workbooks (each with its own default citation), and `mcp_enabled`/`mcp_description` (whether this site offers a research assistant and how it's described to the model — see [docs/02.1-database-tables-and-fields.md](02.1-database-tables-and-fields.md#customsetting-sitesettings-app)). The Site admin page also carries `SiteMcpPrompt` and `SiteMcpDocument` inlines for that site's authored prompts and reference documents. |
-| **TeamCredentials** | Postmark API token and URL scoped to a specific team. |
-| **OrganisationCredentials** | Postmark API token and URL scoped to an organisation. Used as fallback when a team has no credentials. |
+| **OrganizationCredentials** | An organisation's credentials for Postmark, ORCID, EPO Open Patent Services and NCBI. Its Postmark values are used when the site has none of its own. |
 | **OrganisationSite** | Links an Organisation to one or more Sites. A Site belongs to exactly one Organisation (database constraint `unique_site_organization`). One of an Organisation's Sites can be marked as `is_default`. |
 
 ---
@@ -226,7 +225,7 @@ An Organisation can have one or more Sites. To configure this:
 1. Go to **Organisations > Organisations** in the admin.
 2. Open an Organisation.
 3. In the **Sites** inline section, add one or more Sites.
-4. Tick **Is default** on the Site that should be used as the fallback for teams without an explicit site.
+4. Tick **Is default** on the Site that should be used as the fallback for lists without an explicit site.
 
 Only one Site per Organisation can be marked as default (enforced by a database constraint). A Site can belong to only one Organisation: adding a Site that another Organisation already owns is rejected with a validation error.
 
@@ -267,51 +266,54 @@ Emails are sent per **List** (`subscriptions.Lists`), not per Team — each list
 
 ## Setting Up Postmark Credentials
 
-Postmark credentials (API token and API URL) can be set at the team or organisation level.
+Postmark credentials (API token and API URL) can be set on a site or on an organisation. Teams have no credentials of their own: `TeamCredentials` was removed in v24.
 
-### Team credentials
+### Site credentials
 
-1. Go to **Gregory > Teams** in the admin.
-2. Open a Team.
-3. In the **Credentials** inline, enter the **Postmark API token** and optionally override the **Postmark API URL** (default: `https://api.postmarkapp.com/email`).
+1. Go to **Sites > Sites** in the admin.
+2. Open a Site.
+3. Under **Postmark Integration**, enter the **Postmark API token** and optionally override the **Postmark API URL** (default: `https://api.postmarkapp.com/email`).
 
 ### Organisation credentials
 
 1. Go to **Organisations > Organisations** in the admin.
-2. Open an Organisation.
+2. Open an Organisation. The **Credentials** inline only appears once the Organisation has been saved.
 3. In the **Credentials** inline, enter the **Postmark API token** and optionally override the **Postmark API URL**.
 
 ---
 
 ## Credentials Resolution Order
 
-When sending an email for a team, GregoryAI resolves the Postmark credentials using this fallback chain:
+When sending an email for a list, GregoryAI resolves the list's site (see [Site Resolution Order](#site-resolution-order)), then looks for Postmark credentials in this order:
 
-1. **Team credentials** — if `TeamCredentials` exists with both `postmark_api_token` and `postmark_api_url` set, use them.
-2. **Organisation credentials** — if the team has no complete credentials, check `OrganisationCredentials` for the same conditions.
-3. **Django settings** — fall back to `settings.EMAIL_POSTMARK_API_KEY` and `settings.EMAIL_POSTMARK_API_URL` from the `.env` file.
+1. **Site credentials** — `postmark_api_token` and `postmark_api_url` on the site's `CustomSetting`.
+2. **Organisation credentials** — the same two fields on the `OrganizationCredentials` of the organisation that owns the list's team.
+3. **Django settings** — `settings.EMAIL_POSTMARK_API_KEY` and `settings.EMAIL_POSTMARK_API_URL` from the `.env` file.
 
-> **Note:** The fallback is all-or-nothing per level. If a team has a token but no URL (or vice versa), the system falls through to the next level.
+> **Note:** The fallback is all-or-nothing per level. If a site has a token but no URL (or vice versa), the system falls through to the next level.
+
+ORCID credentials have no fallback. They are read only from `OrganizationCredentials`, and need both the client ID and the client secret.
 
 ---
 
 ## Example Configuration
 
-**Scenario:** Two teams under the same organisation, each sending from a different domain.
+**Scenario:** Two teams under the same organisation, whose lists send from different domains.
 
 | | Team A (ms-research) | Team B (cancer-research) |
 |---|---|---|
 | Site | `ms.example.com` | `cancer.example.com` |
 | Sender prefix | `news` | `updates` |
 | Sender address | `news@ms.example.com` | `updates@cancer.example.com` |
-| Credentials | Uses org-level token | Has its own token |
+| Credentials | Uses the organisation's token | The site has its own token |
 
 Steps:
 1. Create two Sites: `ms.example.com` and `cancer.example.com`.
 2. Add a CustomSetting inline to each site with the appropriate prefix and footer.
-3. Assign `ms.example.com` to Team A and `cancer.example.com` to Team B via the Team admin.
-4. Enter Postmark credentials for Team B on the Team page.
-5. Enter org-level Postmark credentials on the Organisation page (used by Team A).
+3. Link both Sites to the Organisation.
+4. Set the site on each list: `ms.example.com` for Team A's lists and `cancer.example.com` for Team B's.
+5. Enter Postmark credentials for `cancer.example.com` on its Site page.
+6. Enter Postmark credentials on the Organisation page (used by `ms.example.com`, which has none of its own).
 
 ---
 
@@ -320,7 +322,7 @@ Steps:
 The Django settings fallback uses these variables from `.env`:
 
 ```env
-# Used when no team or organisation credentials are configured
+# Used when neither the site nor the organisation has credentials
 EMAIL_POSTMARK_API_KEY=your-postmark-server-token
 EMAIL_POSTMARK_API_URL=https://api.postmarkapp.com/email
 ```

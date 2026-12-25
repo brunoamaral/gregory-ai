@@ -66,13 +66,6 @@ unauthenticated or wrongly-authenticated request gets a 403 (by design —
 Postmark stops retrying on 403), so double-check the credentials in the URL
 match `.env` exactly.
 
-Optional — add ORCID credentials if you want to test author enrichment:
-
-```bash
-ORCID_CLIENT_ID=your-orcid-client-id
-ORCID_CLIENT_SECRET=your-orcid-client-secret
-```
-
 ### 2. Start the containers
 
 ```bash
@@ -103,6 +96,16 @@ uv pip install -r requirements.txt
 Open the Django admin at `http://localhost/admin/` and log in with the superuser credentials you created.
 
 `docker ps` should show the `gregory` container as `(healthy)` within a couple of minutes of starting. The healthcheck asks gunicorn for `/healthz/`; to see why it fails, run `docker inspect --format '{{json .State.Health}}' gregory`.
+
+### 6. Add ORCID credentials (optional)
+
+ORCID credentials let the pipeline update author details. They are set per organization in the admin, not in `.env`:
+
+1. Create an API client under **Developer Tools** in your ORCID account.
+2. In the Gregory admin, open your organization under **Organizations**. If it is new, save it once first: the **Credentials** section only appears on a saved organization.
+3. Under **Credentials**, fill in `orcid_client_id` and `orcid_client_secret`, then save.
+
+Both fields are needed. The pipeline skips ORCID updates for an organization that lacks either one.
 
 ---
 

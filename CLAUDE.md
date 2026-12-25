@@ -70,7 +70,8 @@ Key variables needed in `.env`:
 - `FERNET_SECRET_KEY`: Encryption key
 - `POSTGRES_*`: Database credentials
 - `EMAIL_*`: Email service configuration (Postmark)
-- `ORCID_*`: ORCID API credentials
+
+ORCID credentials are not environment variables: they are set per organization in the Django admin (Organizations → Credentials).
 
 ## Machine Learning Components
 
