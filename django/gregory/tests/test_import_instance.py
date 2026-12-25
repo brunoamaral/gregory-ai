@@ -471,6 +471,16 @@ class ImportInstanceTest(TestCase):
 		sql(f"ALTER TABLE {SCHEMA}.trials ADD COLUMN extra text")
 		self._refused("trials: columns differ .extra.")
 
+	def test_a_column_of_another_type_stops_it(self):
+		sql(f"ALTER TABLE {SCHEMA}.trials ALTER COLUMN link TYPE text")
+		self._refused("trials: columns differ .link.")
+
+	def test_ids_of_another_integer_size_are_imported(self):
+		sql(f"ALTER TABLE {SCHEMA}.gregory_team ALTER COLUMN id TYPE bigint")
+		sql(f"ALTER TABLE {SCHEMA}.trials_teams ALTER COLUMN team_id TYPE smallint")
+		self._run("--commit")
+		self.assertEqual(Trials.objects.filter(teams__slug="newcomer").count(), 3)
+
 	def test_a_database_refusal_does_not_print_the_row(self):
 		sql(f"UPDATE {SCHEMA}.organizations_organization SET slug = 'resident'")
 		message = self._refused("Nothing was imported. The database refused it")
