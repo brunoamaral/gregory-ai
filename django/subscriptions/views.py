@@ -67,18 +67,26 @@ def _site_allowed_domains(site):
 	return own or configured
 
 
+def _parse_origin(value):
+	"""urlparse() an Origin or Referer header; None if it cannot be parsed."""
+	try:
+		return urlparse(value)
+	except ValueError:
+		return None
+
+
 def _get_redirect_base(request, site):
 	"""
 	Return a validated base URL (scheme + netloc) for post-subscription redirects.
 
 	The request Origin (or Referer) must match a domain in ``site``'s
 	``CustomSetting.allowed_domains`` (or the site's own domain), using
-	subdomain-aware matching. If no match is found the site's own domain is
-	used as a safe fallback.
+	subdomain-aware matching, over http or https. If no match is found the
+	site's own domain is used as a safe fallback.
 	"""
 	origin = request.META.get("HTTP_ORIGIN") or request.META.get("HTTP_REFERER", "")
-	if origin:
-		parsed = urlparse(origin)
+	parsed = _parse_origin(origin) if origin else None
+	if parsed and parsed.scheme in ("http", "https"):
 		origin_hostname = parsed.hostname  # IPv6-safe, no port
 		if origin_hostname and _origin_matches_allowed(
 			origin_hostname, _site_allowed_domains(site)
@@ -145,8 +153,8 @@ def _resolve_site_from_request(request):
 	Subdomain-aware: 'www.example.com' resolves to the 'example.com' Site.
 	"""
 	origin = request.META.get("HTTP_ORIGIN") or request.META.get("HTTP_REFERER", "")
-	if origin:
-		parsed = urlparse(origin)
+	parsed = _parse_origin(origin) if origin else None
+	if parsed:
 		hostname = parsed.hostname  # IPv6-safe, no port
 		if hostname:
 			site = find_site_by_domain(hostname)
@@ -169,7 +177,9 @@ def subscribe_view(request):
 	# ``request.POST`` may contain multiple ``list`` values when the user
 	# checks more than one subscription option.
 	list_ids = request.POST.getlist("list")
-	subscription_lists = list(Lists.objects.filter(pk__in=list_ids)) if list_ids else []
+	# A non-numeric value names no list, and would make the query raise.
+	numeric_ids = [lid for lid in list_ids if lid.isdecimal()]
+	subscription_lists = list(Lists.objects.filter(pk__in=numeric_ids))
 
 	# Non-identifying context echoed on every failure-path log line below —
 	# resolved list IDs, origin host, target site. Enough to tell "our own
@@ -179,23 +189,26 @@ def subscribe_view(request):
 	origin_header = request.META.get("HTTP_ORIGIN") or request.META.get(
 		"HTTP_REFERER", ""
 	)
-	origin_host = urlparse(origin_header).hostname if origin_header else None  # IPv6-safe, no port
+	parsed_origin = _parse_origin(origin_header) if origin_header else None
+	origin_host = parsed_origin.hostname if parsed_origin else None  # IPv6-safe, no port
 
 	# Derive the target site from the submitted lists so that origin validation
 	# and redirect-base calculation use the correct site's allowed_domains in
-	# multi-site deployments. Fall back to the global default when lists span
-	# multiple sites or no lists have been resolved yet.
+	# multi-site deployments. With no list, use the site the request came from.
+	# When lists span multiple sites, use the default site: taking the request's
+	# own site would make the origin check below pass by definition.
 	site_ids = {lst.site_id for lst in subscription_lists}
 	if len(site_ids) == 1:
 		target_site = Site.objects.get(pk=next(iter(site_ids)))
-	else:
-		if len(site_ids) > 1:
-			logger.warning(
-				"subscribe_view: lists span multiple sites (%s); "
-				"falling back to default site for origin validation.",
-				site_ids,
-			)
+	elif site_ids:
+		logger.warning(
+			"subscribe_view: lists span multiple sites (%s); "
+			"falling back to default site for origin validation.",
+			site_ids,
+		)
 		target_site = Site.objects.get_current()
+	else:
+		target_site = _resolve_site_from_request(request)
 
 	log_context = "list_ids=%s origin_host=%s target_site=%s" % (
 		list_ids,
@@ -233,7 +246,9 @@ def subscribe_view(request):
 	# If no Origin/Referer header is present (e.g. server-side or API usage)
 	# the request is allowed through with a warning.
 	if origin_header:
-		if origin_host and not _check_origin_allowed(origin_host, target_site):
+		if parsed_origin is None or (
+			origin_host and not _check_origin_allowed(origin_host, target_site)
+		):
 			logger.warning(
 				"subscribe_view: request from unauthorized origin '%s' rejected. (%s)",
 				origin_host,
