@@ -1,5 +1,5 @@
 import uuid
-from django.db import models
+from django.db import models, transaction
 from django.db.models import UniqueConstraint
 from django.db.models.functions import Lower
 from django.core.exceptions import ValidationError
@@ -381,12 +381,18 @@ class ListSubscription(models.Model):
 		verbose_name_plural = "List Subscriptions"
 
 	def save(self, *args, **kwargs):
-		changed = not self._state.adding
-		super().save(*args, **kwargs)
-		if changed and self.is_active:
-			# Turned back on by hand: lifting an old suppression must leave it alone.
-			from subscriptions.utils.suppression import forget_subscriptions
+		if self._state.adding or not self.is_active:
+			return super().save(*args, **kwargs)
+		# Turned back on by hand: lifting an old suppression must leave it alone.
+		from subscriptions.utils.suppression import (
+			forget_subscriptions,
+			lock_subscribers,
+		)
 
+		with transaction.atomic():
+			# Subscriber first, the order a lift takes its locks in.
+			lock_subscribers([self.subscriber_id])
+			super().save(*args, **kwargs)
 			forget_subscriptions(self.subscriber_id, [self.pk])
 
 	def __str__(self):
