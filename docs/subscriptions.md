@@ -413,14 +413,15 @@ silently discarded.
 
 ### Authentication
 
-HTTP Basic Auth, credentials embedded in the URL Postmark posts to:
-`https://<user>:<pass>@api.brain-regeneration.com/webhooks/`. Postmark does
+HTTP Basic Auth. The URL is `https://api.brain-regeneration.com/webhooks/`, and
+the username and password go under **Custom headers and basic auth** in
+Postmark's webhook form. Postmark does
 **not** support HMAC webhook signatures — despite a TypeScript sample in
 their docs implying otherwise, there is no signature header to verify, so
 none is implemented. Two kinds of login are accepted, and behave the same:
 
 - a site's or organisation's own (`site-<id>` or `org-<id>`, with a generated
-  password; the admin page shows the whole address)
+  password; the admin page shows the URL, username and password)
 - `POSTMARK_WEBHOOK_USERNAME` / `POSTMARK_WEBHOOK_PASSWORD` from the
   environment, never in the repo
 

@@ -285,9 +285,9 @@ Postmark credentials (API token and API URL) can be set on a site or on an organ
 
 One Postmark server belongs to one record. A token that another site or organisation already has is refused: a site that shares its organisation's server leaves its own token blank.
 
-### Webhook address
+### Webhook login
 
-Saving a token creates a webhook password, and the page then shows the **Webhook address** to paste into that Postmark server's webhook settings. The username is `site-<site id>` or `org-<organisation id>`. The host is the site's `api_domain`, or that of the organisation's default site; if neither is set, the page says so. **Generate a new password** replaces the password, after which Postmark needs the new address. Anyone who can see the token on that page can see the address.
+Saving a token creates a webhook password, and the page then shows the **Webhook URL**, **Webhook username** and **Webhook password** to enter in that Postmark server's webhook settings. The username is `site-<site id>` or `org-<organisation id>`. The host in the URL is the site's `api_domain`, or that of the organisation's default site; if neither is set, the page says so. **Generate a new password** replaces the password, after which Postmark needs the new one. Anyone who can see the token on that page can see this login.
 
 ---
 

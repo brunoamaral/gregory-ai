@@ -570,40 +570,55 @@ class CredentialAdminTests(TestCase):
 			"admin:organizations_organization_change", args=[self.tenant.organization.pk]
 		)
 
-	def address(self, username, password):
-		return f"https://{username}:{password}@api.alpha.test/webhooks/"
+	def assertShowsLogin(self, url, username, password):
+		"""URL, username and password apart, as Postmark's form asks for them."""
+		response = self.client.get(url)
+		for label, value in (
+			("Webhook URL", "https://api.alpha.test/webhooks/"),
+			("Webhook username", username),
+			("Webhook password", password),
+		):
+			self.assertContains(response, label)
+			self.assertContains(response, f'<code style="user-select: all">{value}</code>')
+		self.assertNotContains(response, f"{password}@")
 
-	def test_both_pages_show_the_address(self):
-		self.assertContains(
-			self.client.get(self.site_url),
-			self.address(f"site-{self.tenant.site.pk}", self.tenant.custom.postmark_webhook_password),
+	def test_both_pages_show_the_login(self):
+		self.assertShowsLogin(
+			self.site_url,
+			f"site-{self.tenant.site.pk}",
+			self.tenant.custom.postmark_webhook_password,
 		)
-		self.assertContains(
-			self.client.get(self.org_url),
-			self.address(f"org-{self.tenant.organization.pk}", self.tenant.credentials.postmark_webhook_password),
+		self.assertShowsLogin(
+			self.org_url,
+			f"org-{self.tenant.organization.pk}",
+			self.tenant.credentials.postmark_webhook_password,
 		)
 
 	def test_site_without_api_domain_uses_the_default_sites(self):
 		second = Site.objects.create(domain="second.test", name="second")
 		OrganizationSite.objects.create(organization=self.tenant.organization, site=second)
 		custom = CustomSetting.objects.create(site=second, title="second", postmark_api_token="x")
-		self.assertContains(
-			self.client.get(reverse("admin:sites_site_change", args=[second.pk])),
-			self.address(f"site-{second.pk}", custom.postmark_webhook_password),
+		self.assertShowsLogin(
+			reverse("admin:sites_site_change", args=[second.pk]),
+			f"site-{second.pk}",
+			custom.postmark_webhook_password,
 		)
 
 	def test_says_so_when_there_is_no_host(self):
 		CustomSetting.objects.filter(pk=self.tenant.custom.pk).update(api_domain="")
 		for url in (self.site_url, self.org_url):
 			response = self.client.get(url)
-			self.assertContains(response, "No address yet")
+			self.assertContains(response, "No URL yet")
 			self.assertNotContains(response, "/webhooks/")
 
-	def test_no_address_without_a_password(self):
+	def test_no_login_without_a_password(self):
 		CustomSetting.objects.update(postmark_webhook_password=None)
 		OrganizationCredentials.objects.update(postmark_webhook_password=None)
 		for url in (self.site_url, self.org_url):
-			self.assertNotContains(self.client.get(url), "/webhooks/")
+			response = self.client.get(url)
+			self.assertContains(response, "Webhook URL")
+			self.assertNotContains(response, "/webhooks/")
+			self.assertNotContains(response, "user-select: all")
 
 	def test_generate_a_new_password(self):
 		for url, record in ((self.site_url, self.tenant.custom), (self.org_url, self.tenant.credentials)):
@@ -637,6 +652,8 @@ class CredentialAdminTests(TestCase):
 			self.assertNotContains(response, "/webhooks/")
 			self.assertNotContains(response, "s-tok")
 			self.assertNotContains(response, "o-tok")
+			for record in (self.tenant.custom, self.tenant.credentials):
+				self.assertNotContains(response, record.postmark_webhook_password)
 
 	def test_view_only_staff_get_no_tickbox(self):
 		self.staff(

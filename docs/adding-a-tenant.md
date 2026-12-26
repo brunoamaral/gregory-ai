@@ -20,7 +20,7 @@
 
    The token goes on the site, or on the organisation if its sites share one Postmark server. Without it, the site uses the organisation's token; with neither, its emails are not sent.
 
-5. **Point the tenant's Postmark webhook at this server.** Copy the **Webhook address** shown on the site or organisation page into the Postmark server's webhook settings, as described in [Install](01-install.md). Without it, bounces and opt-outs are lost.
+5. **Point the tenant's Postmark webhook at this server.** Enter the **Webhook URL**, **Webhook username** and **Webhook password** shown on the site or organisation page in the Postmark server's webhook settings, as described in [Install](01-install.md). Without it, bounces and opt-outs are lost.
 
 6. **For the research assistant,** give the site its starting prompts, using the site number `add_tenant` printed:
 
