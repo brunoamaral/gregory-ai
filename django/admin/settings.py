@@ -510,13 +510,6 @@ OAUTH2_PROVIDER = {
 	'OIDC_ISS_ENDPOINT': os.environ.get('OAUTH_ISSUER') or (f'https://api.{_domain}' if _domain else ''),
 }
 
-# Email Settings
-EMAIL_HOST = os.environ.get('EMAIL_HOST')
-EMAIL_PORT = os.environ.get('EMAIL_PORT')
-EMAIL_HOST_USER = os.environ.get('EMAIL_HOST_USER')
-EMAIL_HOST_PASSWORD = os.environ.get('EMAIL_HOST_PASSWORD')
-EMAIL_USE_TLS = os.environ.get('EMAIL_USE_TLS', 'True').lower() in ('true', '1', 'yes')
-
 # OpenAlex (author positions and institutions). Optional: the API works without a key,
 # with a smaller shared daily budget.
 OPENALEX_API_KEY = os.environ.get('OPENALEX_API_KEY', '')

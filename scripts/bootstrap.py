@@ -77,8 +77,6 @@ else:
 
 Did not find a .env file. We need to set some configuration variables.
 If in doubt, press Enter to leave a value blank and edit .env later.
-
-Optional variables: EMAIL_*, ORCID_*
 """)
 
 	fernet_key = generate_fernet_key()
@@ -86,11 +84,6 @@ Optional variables: EMAIL_*, ORCID_*
 	configs = {
 		"DB_HOST": "db",
 		"DOMAIN_NAME": os.getenv("DOMAIN_NAME"),
-		"EMAIL_HOST": os.getenv("EMAIL_HOST"),
-		"EMAIL_HOST_PASSWORD": os.getenv("EMAIL_HOST_PASSWORD"),
-		"EMAIL_HOST_USER": os.getenv("EMAIL_HOST_USER"),
-		"EMAIL_PORT": 587,
-		"EMAIL_USE_TLS": "true",
 		"FERNET_SECRET_KEY": os.getenv("FERNET_SECRET_KEY") or fernet_key,
 		"POSTGRES_DB": os.getenv("POSTGRES_DB"),
 		"POSTGRES_PASSWORD": os.getenv("POSTGRES_PASSWORD"),

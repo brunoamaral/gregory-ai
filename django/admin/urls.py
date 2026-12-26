@@ -17,7 +17,7 @@ Including another URLconf
 from django.contrib import admin
 from django.conf import settings
 from django.conf.urls.static import static
-from django.urls import include, path, re_path
+from django.urls import include, path
 from django.views.decorators.cache import cache_page
 from rest_framework import routers
 from drf_spectacular.views import (
@@ -104,7 +104,6 @@ from subscriptions.views import (
 	ckeditor_upload,
 	postmark_webhook,
 )
-from organizations.backends import invitation_backend
 
 from admin.health import healthz
 from gregory.autocomplete import GregoryAutocompleteJsonView
@@ -298,9 +297,6 @@ urlpatterns = (
 			sitemap_section,
 			name="site-sitemap-section",
 		),
-		# Organization routes
-		re_path(r"^accounts/", include("organizations.urls")),
-		re_path(r"^invitations/", include(invitation_backend().get_urls())),
 		# Protected endpoint route
 		path(
 			"protected_endpoint/",
