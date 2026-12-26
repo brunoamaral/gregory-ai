@@ -427,7 +427,8 @@ password is compared with `hmac.compare_digest`. A missing or wrong credential r
 misconfigured credential fails once and loudly instead of retrying for hours.
 
 Every authenticated request gets a **200**, including one with a body that
-cannot be read. Failures inside are logged.
+cannot be read. Failures inside are logged. The exception is a database that is
+unavailable: the answer is then **503**, so that Postmark sends the event again.
 
 ### Which tenant an event came from
 
@@ -913,7 +914,7 @@ A subscriber is included when they have at least one active subscription to a li
 | `open_rate_pct` | Opened as a share of delivered, to the nearest 10. Empty when fewer than 5 were delivered |
 | `last_opened` | Month of the last first-time open of an email |
 | `bounced`, `spam_complaint` | Whether any logged email did. `hidden` on every row when it applies to too few people |
-| `suppression_reason` | Latest suppression that turned off a subscription to this site's lists. Rare reasons show as `other`. Mostly empty, because a suppression turns off every list and only people who came back are in the file: empty does not mean no delivery problems |
+| `suppression_reason` | Latest suppression that turned off a subscription to this site's lists. Rare reasons show as `other`. Mostly empty, because only people with an active subscription to this site are in the file: empty does not mean no delivery problems, and a list the person has since decided about themselves no longer counts |
 
 **How small groups are hidden.** Every combination of join date, profile, lists and lists left is shared by at least `--min-group` rows. Rows in smaller groups lose detail in this order: what they left, the join month (leaving the year), the join date, the lists, and finally everything. The command refuses to export a site with fewer active subscribers than `--min-group`.
 

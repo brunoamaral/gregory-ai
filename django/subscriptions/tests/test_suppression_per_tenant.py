@@ -11,6 +11,7 @@ from unittest import mock
 from django.contrib.auth.models import Permission, User
 from django.contrib.sites.models import Site
 from django.core.management import CommandError, call_command
+from django.db import InterfaceError, OperationalError
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
@@ -450,8 +451,33 @@ class AuthorOutreachTests(Base):
 		self.lift(self.a)
 		self.assertTrue(is_contact_blocked(EMAIL))
 
+	def test_a_complaint_blocks_someone_who_is_not_a_subscriber_for_good(self):
+		self.person.delete()
+		self.suppress(self.a, "SpamComplaint")
+		self.lift(self.a)
+		self.assertTrue(is_contact_blocked(EMAIL))
+
 
 class RobustnessTests(Base):
+	def test_an_unavailable_database_asks_for_a_retry(self):
+		body = json.dumps(
+			{"RecordType": "SubscriptionChange", "Recipient": EMAIL, "SuppressSending": True}
+		)
+		auth = self.login(self.a.credentials)
+		for target in (
+			"subscriptions.views.tenant_login",
+			"subscriptions.utils.postmark_webhook.event_site_ids",
+		):
+			for error in (OperationalError, InterfaceError):
+				with self.subTest(target=target, error=error.__name__), mock.patch(
+					target, side_effect=error("gone")
+				), self.assertLogs("subscriptions.views", "ERROR"):
+					response = self.client.post(
+						"/webhooks/", data=body, content_type="application/json", HTTP_AUTHORIZATION=auth
+					)
+					self.assertEqual(response.status_code, 503)
+		self.assertState(True, True, True)
+
 	def test_odd_payloads_answer_200_and_change_nothing(self):
 		auth = self.login(self.a.credentials)
 		bodies = ["not json", "[]", "null", '{"RecordType": []}', "[" * 100000]

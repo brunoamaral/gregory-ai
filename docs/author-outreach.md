@@ -109,7 +109,8 @@ time. See [First-run runbook](#first-run-runbook) below.
 6. The address is not in `AuthorContactOptOut`, does not belong to a
    `Subscribers` row with `active=False`, has no open `SuppressionEvent`, and
    for no Postmark account is its latest Subscription Change a suppression. A
-   reactivation at one tenant does not hide a suppression at another.
+   reactivation at one tenant does not hide a suppression at another, and one
+   never clears a spam complaint.
 7. No `AuthorOutreach` row already exists for `(site, author)`, in any
    status, from any campaign.
 8. Every author on a qualifying paper is eligible — ORCID gives no reliable

@@ -36,7 +36,7 @@ import logging
 from datetime import timedelta
 from datetime import timezone as dt_timezone
 
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, InterfaceError, OperationalError, transaction
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
@@ -157,10 +157,13 @@ def handle_subscription_change(payload, record):
 	nothing was applied: a replay, an event older than the latest one from the
 	same source, or a payload that could not be processed.
 
-	Never raises: the webhook answers 200 whatever happens here.
+	Raises only when the database is unavailable or gives up on a lock, so that
+	the webhook can ask Postmark to send the event again.
 	"""
 	try:
 		return _handle(payload, record)
+	except (OperationalError, InterfaceError):
+		raise
 	except Exception:
 		logger.exception("postmark_webhook: failed to process a SubscriptionChange.")
 		return None

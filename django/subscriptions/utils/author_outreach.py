@@ -334,15 +334,17 @@ def is_contact_blocked(email):
 		return True
 	if open_events().filter(email__iexact=email).exists():
 		return True
+	changes = SuppressionEvent.objects.filter(
+		email__iexact=email,
+		record_type=SuppressionEvent.RECORD_TYPE_SUBSCRIPTION_CHANGE,
+	)
+	# A complaint is never lifted.
+	if changes.filter(suppress_sending=True, suppression_reason="SpamComplaint").exists():
+		return True
 	# Most authors are not subscribers, so their suppressions are recorded but
 	# never open. Each source counts on its own: a reactivation at one must not
 	# hide a suppression at another.
-	latest_per_source = (
-		SuppressionEvent.objects.filter(
-			email__iexact=email,
-			record_type=SuppressionEvent.RECORD_TYPE_SUBSCRIPTION_CHANGE,
-		)
-		.order_by("source_site_id", "source_organization_id", "-changed_at")
-		.distinct("source_site_id", "source_organization_id")
-	)
+	latest_per_source = changes.order_by(
+		"source_site_id", "source_organization_id", "-changed_at"
+	).distinct("source_site_id", "source_organization_id")
 	return any(event.suppress_sending for event in latest_per_source)

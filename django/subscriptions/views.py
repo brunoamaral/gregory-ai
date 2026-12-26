@@ -8,7 +8,7 @@ from django.contrib.admin.views.decorators import staff_member_required
 from django.contrib.sites.models import Site
 from django.core.exceptions import DisallowedHost
 from django.core.files.uploadedfile import InMemoryUploadedFile
-from django.db import transaction
+from django.db import InterfaceError, OperationalError, transaction
 from django.http import HttpResponse, HttpResponseRedirect, JsonResponse
 from django.shortcuts import render, get_object_or_404
 from django.utils.timezone import now as tz_now
@@ -489,6 +489,8 @@ def _postmark_webhook_record(request):
 		return None
 	try:
 		return tenant_login(*login)
+	except (OperationalError, InterfaceError):
+		raise  # the database is unavailable: postmark_webhook asks for a retry
 	except Exception:
 		# Anything but a 403 makes Postmark retry for hours.
 		logger.exception("postmark_webhook: could not check the login.")
@@ -521,13 +523,25 @@ def postmark_webhook(request):
 	keeps retrying everything else, so a misconfigured credential should fail
 	once and loudly rather than hammer this endpoint for hours.
 
+	If the database is unavailable while the login is checked or a
+	Subscription Change is applied, the answer is 503, so that Postmark sends
+	the event again: a lost one is a lost opt-out, and a repeat is harmless.
+
 	Every other outcome — including a payload that cannot be read — returns 200
 	quickly. Postmark retries any non-200, and Subscription Change events are
 	only retried for ~21 minutes, so slow or wrongly-erroring responses
-	genuinely lose data. handle_email_event and handle_subscription_change
-	are both written to never raise, for the same reason: a bug in either
-	must not turn a webhook call into a non-200 response.
+	genuinely lose data. A bug in handle_email_event or
+	handle_subscription_change is logged by them and must not turn a webhook
+	call into a non-200 response.
 	"""
+	try:
+		return _receive_postmark_event(request)
+	except (OperationalError, InterfaceError):
+		logger.exception("postmark_webhook: database unavailable; asking for a retry.")
+		return HttpResponse(status=503)
+
+
+def _receive_postmark_event(request):
 	record = _postmark_webhook_record(request)
 	if record is None:
 		return HttpResponse(status=403)
