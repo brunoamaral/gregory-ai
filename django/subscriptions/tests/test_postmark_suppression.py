@@ -4,7 +4,7 @@ Tests for Postmark suppression handling (audit finding 3):
 - subscriptions.utils.postmark.classify_postmark_response
 - subscriptions.utils.suppression.deactivate_subscribers
 - wiring in the three send commands: a 406 (suppressed recipient) triggers a
-  global opt-out and the subscriber is never retried; a connection error is
+  their lists on the sites using those credentials, so they are not retried; a connection error is
   recorded and the loop continues; the send_admin_summary truthiness bug
   (falsy 422 Response treated as "no response") is fixed.
 """
@@ -198,7 +198,7 @@ class BaseSuppressionCommandTestCase(TestCase):
 
 
 class SuppressionWiringTest(BaseSuppressionCommandTestCase):
-	def test_406_deactivates_subscriber_and_writes_one_failed_notification(self):
+	def test_406_turns_off_the_tenants_lists_and_writes_one_failed_notification(self):
 		subscriber = self._make_subscriber("bounced@example.com")
 		self._make_trial("Trial A")
 
@@ -214,7 +214,7 @@ class SuppressionWiringTest(BaseSuppressionCommandTestCase):
 			call_command("send_trials_notification", stdout=out)
 
 		subscriber.refresh_from_db()
-		self.assertFalse(subscriber.active)
+		self.assertTrue(subscriber.active)
 		self.assertFalse(
 			ListSubscription.objects.get(subscriber=subscriber, list=self.lst).is_active
 		)
@@ -243,7 +243,7 @@ class SuppressionWiringTest(BaseSuppressionCommandTestCase):
 			self.assertEqual(mock_send.call_count, 1)
 
 			call_command("send_trials_notification", stdout=StringIO())
-			# No new call: the subscriber is inactive, so the command never
+			# No new call: the subscription is off, so the command never
 			# selects them again.
 			self.assertEqual(mock_send.call_count, 1)
 

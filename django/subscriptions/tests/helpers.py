@@ -1,8 +1,10 @@
 """Shared set-up for tests that need email lists."""
 
+import base64
+
 from django.contrib.sites.models import Site
 
-from gregory.models import OrganizationSite
+from gregory.models import OrganizationCredentials, OrganizationSite
 from subscriptions.models import Lists
 
 
@@ -30,6 +32,28 @@ def give_organization_site(organization, site=None):
 	if not OrganizationSite.objects.filter(site=site).exists():
 		OrganizationSite.objects.create(organization=organization, site=site)
 	return site
+
+
+def basic_auth(username, password):
+	token = base64.b64encode(f"{username}:{password}".encode()).decode()
+	return f"Basic {token}"
+
+
+def organization_credentials(organization):
+	"""The organisation's credentials, with a Postmark token and so a webhook login."""
+	credentials, _ = OrganizationCredentials.objects.get_or_create(
+		organization=organization
+	)
+	if not credentials.postmark_api_token:
+		credentials.postmark_api_token = f"token-{organization.pk}"
+		credentials.save()
+	return credentials
+
+
+def webhook_auth(credentials):
+	return basic_auth(
+		f"org-{credentials.organization_id}", credentials.postmark_webhook_password
+	)
 
 
 def create_list(**fields):

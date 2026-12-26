@@ -3,7 +3,6 @@ Postmark credentials per site and organisation, the webhook logins, and the
 rule that a list sends from a site its organisation owns.
 """
 
-import base64
 import importlib
 import os
 from io import StringIO
@@ -44,6 +43,7 @@ from subscriptions.models import (
 	Lists,
 	Subscribers,
 )
+from subscriptions.tests.helpers import basic_auth
 from subscriptions.utils.announcement_send import send_announcement
 
 STANDARD_URL = "https://api.postmarkapp.com/email"
@@ -51,7 +51,6 @@ ENV_LOGIN = {
 	"POSTMARK_WEBHOOK_USERNAME": "webhook-user",
 	"POSTMARK_WEBHOOK_PASSWORD": "webhook-pass",
 }
-NO_ENV_LOGIN = {"POSTMARK_WEBHOOK_USERNAME": "", "POSTMARK_WEBHOOK_PASSWORD": ""}
 
 
 class Tenant:
@@ -489,11 +488,6 @@ class TeamMoveTests(TestCase):
 		self.assertEqual(self.post_team({"api_listed": "on"}).status_code, 302)
 
 
-def basic_auth(username, password):
-	token = base64.b64encode(f"{username}:{password}".encode()).decode()
-	return f"Basic {token}"
-
-
 class WebhookLoginTests(TestCase):
 	def setUp(self):
 		self.tenant = Tenant("alpha", site_token="s-tok", org_token="o-tok")
@@ -510,17 +504,14 @@ class WebhookLoginTests(TestCase):
 			HTTP_AUTHORIZATION=basic_auth(username, password),
 		).status_code
 
-	def test_tenant_logins_work_with_or_without_the_env_login(self):
-		for env in (ENV_LOGIN, NO_ENV_LOGIN):
-			with mock.patch.dict(os.environ, env):
-				for login in self.logins:
-					with self.subTest(env=env, login=login[0]):
-						self.assertEqual(self.status(*login), 200)
+	def test_tenant_logins_work(self):
+		for login in self.logins:
+			with self.subTest(login=login[0]):
+				self.assertEqual(self.status(*login), 200)
 
-	def test_env_login_still_works(self):
+	def test_the_env_login_is_refused(self):
 		with mock.patch.dict(os.environ, ENV_LOGIN):
-			self.assertEqual(self.status("webhook-user", "webhook-pass"), 200)
-			self.assertEqual(self.status("webhook-user", "wrong"), 403)
+			self.assertEqual(self.status("webhook-user", "webhook-pass"), 403)
 
 	def test_bad_logins_get_403(self):
 		(site_user, site_password), (org_user, org_password) = self.logins
@@ -545,15 +536,13 @@ class WebhookLoginTests(TestCase):
 			(f"site-{unowned.site.pk}", ""),
 			(f"org-{unowned.organization.pk}", ""),
 		]
-		for env in (ENV_LOGIN, NO_ENV_LOGIN):
-			with mock.patch.dict(os.environ, env):
-				for username, password in bad:
-					with self.subTest(username=username, password=password):
-						self.assertEqual(self.status(username, password), 403)
+		for username, password in bad:
+			with self.subTest(username=username, password=password):
+				self.assertEqual(self.status(username, password), 403)
 
 	def test_a_failed_lookup_is_a_403(self):
 		with mock.patch(
-			"subscriptions.views.tenant_login_matches", side_effect=RuntimeError("boom")
+			"subscriptions.views.tenant_login", side_effect=RuntimeError("boom")
 		), self.assertLogs("subscriptions.views", "ERROR"):
 			self.assertEqual(self.status(*self.logins[0]), 403)
 

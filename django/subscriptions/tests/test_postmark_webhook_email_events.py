@@ -4,43 +4,29 @@ dispatch (added alongside the existing SubscriptionChange/SuppressionEvent
 handling — see test_postmark_webhook.py for that, unchanged).
 """
 
-import base64
 import json
-import os
-from unittest import mock
 
 from django.test import Client, TestCase
+from organizations.models import Organization
 
 from subscriptions.models import EmailEvent, SuppressionEvent
-
-WEBHOOK_ENV = {
-	"POSTMARK_WEBHOOK_USERNAME": "webhook-user",
-	"POSTMARK_WEBHOOK_PASSWORD": "webhook-pass",
-}
-
-
-def _basic_auth_header(username, password):
-	token = base64.b64encode(f"{username}:{password}".encode()).decode()
-	return f"Basic {token}"
-
+from subscriptions.tests.helpers import organization_credentials, webhook_auth
 
 class PostmarkWebhookEmailEventDispatchTest(TestCase):
 	def setUp(self):
 		self.client = Client()
 		self.url = "/webhooks/"
+		organization = Organization.objects.create(name="Events", slug="events")
+		self.auth = webhook_auth(organization_credentials(organization))
 
 	def _post(self, payload):
 		return self.client.post(
 			self.url,
 			data=json.dumps(payload),
 			content_type="application/json",
-			HTTP_AUTHORIZATION=_basic_auth_header(
-				WEBHOOK_ENV["POSTMARK_WEBHOOK_USERNAME"],
-				WEBHOOK_ENV["POSTMARK_WEBHOOK_PASSWORD"],
-			),
+			HTTP_AUTHORIZATION=self.auth,
 		)
 
-	@mock.patch.dict(os.environ, WEBHOOK_ENV)
 	def test_delivery_open_bounce_click_spam_each_write_one_email_event(self):
 		payloads = [
 			{
@@ -95,7 +81,6 @@ class PostmarkWebhookEmailEventDispatchTest(TestCase):
 			{"a@example.com", "b@example.com", "c@example.com", "d@example.com", "e@example.com"},
 		)
 
-	@mock.patch.dict(os.environ, WEBHOOK_ENV)
 	def test_subscription_change_writes_suppression_event_and_no_email_event(self):
 		"""
 		SubscriptionChange must keep driving suppression state exactly as
@@ -124,7 +109,6 @@ class PostmarkWebhookEmailEventDispatchTest(TestCase):
 		self.assertEqual(SuppressionEvent.objects.count(), 1)
 		self.assertEqual(EmailEvent.objects.count(), 0)
 
-	@mock.patch.dict(os.environ, WEBHOOK_ENV)
 	def test_unauthenticated_post_writes_no_email_event(self):
 		payload = {
 			"RecordType": "Delivery",
@@ -138,7 +122,6 @@ class PostmarkWebhookEmailEventDispatchTest(TestCase):
 		self.assertEqual(response.status_code, 403)
 		self.assertEqual(EmailEvent.objects.count(), 0)
 
-	@mock.patch.dict(os.environ, WEBHOOK_ENV)
 	def test_unrecognised_record_type_writes_no_email_event(self):
 		response = self._post({"RecordType": "SomethingPostmarkMightAddLater"})
 		self.assertEqual(response.status_code, 200)

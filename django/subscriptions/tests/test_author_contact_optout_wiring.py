@@ -21,6 +21,7 @@ from django.contrib.sites.models import Site
 from django.db import IntegrityError
 from django.test import TestCase
 from django.utils import timezone
+from organizations.models import Organization
 
 from gregory.models import Authors
 from subscriptions.models import AuthorContactOptOut, AuthorOutreach, AuthorOutreachCampaign
@@ -30,6 +31,10 @@ from subscriptions.utils.author_optout import (
 )
 from subscriptions.utils.email_events import handle_email_event
 from subscriptions.utils.postmark_webhook import handle_subscription_change
+from subscriptions.tests.helpers import (
+	give_organization_site,
+	organization_credentials,
+)
 
 
 def _bounce_payload(**overrides):
@@ -325,6 +330,9 @@ class HandleSubscriptionChangeOptOutWiringTest(TestCase):
 			orcid_claimed=True,
 			orcid_verified_email=True,
 		)
+		organization = Organization.objects.create(name="Wiring", slug="wiring")
+		give_organization_site(organization, self.site)
+		self.credentials = organization_credentials(organization)
 		self.outreach = AuthorOutreach.objects.create(
 			campaign=self.campaign,
 			site=self.site,
@@ -332,8 +340,11 @@ class HandleSubscriptionChangeOptOutWiringTest(TestCase):
 			email="outreach-recipient@example.com",
 		)
 
+	def _handle(self, payload):
+		return handle_subscription_change(payload, self.credentials)
+
 	def test_suppress_matching_outreach_recipient_writes_opt_out(self):
-		handle_subscription_change(
+		self._handle(
 			_subscription_change_payload(
 				"outreach-recipient@example.com", True, reason="HardBounce"
 			)
@@ -343,7 +354,7 @@ class HandleSubscriptionChangeOptOutWiringTest(TestCase):
 		self.assertEqual(row.author_id, self.author.author_id)
 
 	def test_suppress_non_outreach_recipient_writes_nothing(self):
-		handle_subscription_change(
+		self._handle(
 			_subscription_change_payload("nobody-special@example.com", True, reason="HardBounce")
 		)
 		self.assertEqual(AuthorContactOptOut.objects.count(), 0)
@@ -351,7 +362,7 @@ class HandleSubscriptionChangeOptOutWiringTest(TestCase):
 	def test_unsuppress_never_writes_opt_out_even_for_a_matching_recipient(self):
 		# Opt-out is one-directional: reactivating a subscription must
 		# never be read as "un-opting-out" an author.
-		handle_subscription_change(
+		self._handle(
 			_subscription_change_payload(
 				"outreach-recipient@example.com", False, reason="ManualSuppression"
 			)
@@ -359,7 +370,7 @@ class HandleSubscriptionChangeOptOutWiringTest(TestCase):
 		self.assertEqual(AuthorContactOptOut.objects.count(), 0)
 
 	def test_manual_suppression_maps_to_admin_reason(self):
-		handle_subscription_change(
+		self._handle(
 			_subscription_change_payload(
 				"outreach-recipient@example.com", True, reason="ManualSuppression"
 			)
@@ -374,7 +385,7 @@ class HandleSubscriptionChangeOptOutWiringTest(TestCase):
 		# a matching AuthorOutreach row, and it must behave identically.
 		from subscriptions.models import SuppressionEvent
 
-		event = handle_subscription_change(
+		event = self._handle(
 			_subscription_change_payload(
 				"outreach-recipient@example.com", True, reason="HardBounce"
 			)
@@ -388,7 +399,7 @@ class HandleSubscriptionChangeOptOutWiringTest(TestCase):
 			"subscriptions.utils.postmark_webhook.record_author_opt_out",
 			side_effect=RuntimeError("boom"),
 		):
-			event = handle_subscription_change(
+			event = self._handle(
 				_subscription_change_payload(
 					"outreach-recipient@example.com", True, reason="HardBounce"
 				)

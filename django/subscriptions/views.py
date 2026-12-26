@@ -1,15 +1,14 @@
 import base64
 import binascii
-import hmac
 import io
 import json
 import logging
-import os
 
 from django.contrib.admin.views.decorators import staff_member_required
 from django.contrib.sites.models import Site
 from django.core.exceptions import DisallowedHost
 from django.core.files.uploadedfile import InMemoryUploadedFile
+from django.db import transaction
 from django.http import HttpResponse, HttpResponseRedirect, JsonResponse
 from django.shortcuts import render, get_object_or_404
 from django.utils.timezone import now as tz_now
@@ -32,8 +31,13 @@ from subscriptions.models import (
 )
 from subscriptions.utils.author_optout import record_author_opt_out
 from subscriptions.utils.email_events import handle_email_event
-from subscriptions.utils.postmark_logins import tenant_login_matches
+from subscriptions.utils.postmark_logins import tenant_login
 from subscriptions.utils.postmark_webhook import handle_subscription_change
+from subscriptions.utils.suppression import (
+	forget_subscriptions,
+	keep_switched_off,
+	lock_subscribers,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -348,26 +352,23 @@ def _unsubscribe_confirm(request, token, scope, extra_id=None):
 	subscriber = get_object_or_404(Subscribers, unsubscribe_token=token)
 
 	if request.method == "POST":
-		updated = 0
-		if scope == "list":
-			updated = ListSubscription.objects.filter(
-				subscriber=subscriber,
-				list_id=extra_id,
-				is_active=True,
-			).update(is_active=False, unsubscribed_at=tz_now())
-		elif scope == "site":
-			updated = ListSubscription.objects.filter(
-				subscriber=subscriber,
-				list__site_id=extra_id,
-				is_active=True,
-			).update(is_active=False, unsubscribed_at=tz_now())
-		elif scope == "all":
-			subscriber.active = False
-			subscriber.save(update_fields=["active"])
-			updated = ListSubscription.objects.filter(
-				subscriber=subscriber,
-				is_active=True,
-			).update(is_active=False, unsubscribed_at=tz_now())
+		with transaction.atomic():
+			lock_subscribers([subscriber.pk])
+			mine = ListSubscription.objects.filter(subscriber=subscriber)
+			if scope == "list":
+				mine = mine.filter(list_id=extra_id)
+			elif scope == "site":
+				mine = mine.filter(list__site_id=extra_id)
+			elif scope == "all":
+				subscriber.active = False
+				subscriber.save(update_fields=["active"])
+				keep_switched_off(subscriber.pk)
+			scope_ids = list(mine.values_list("pk", flat=True))
+			updated = mine.filter(is_active=True).update(
+				is_active=False, unsubscribed_at=tz_now()
+			)
+			# Also those a suppression has off for now, so lifting it leaves them off.
+			updated += forget_subscriptions(subscriber.pk, scope_ids)
 
 		return render(
 			request,
@@ -474,39 +475,24 @@ def _basic_auth_login(request):
 	return username, password
 
 
-def _postmark_webhook_authorized(request):
+def _postmark_webhook_record(request):
 	"""
-	HTTP basic auth, with either a site's or organisation's own login, or the
-	POSTMARK_WEBHOOK_USERNAME/PASSWORD one.
+	The site's CustomSetting or organisation's OrganizationCredentials whose
+	webhook login was sent with HTTP basic auth, or None.
 
 	Postmark does not support HMAC webhook signatures (their docs say so
 	explicitly, despite a TypeScript sample suggesting otherwise) — basic
-	auth, embedded in the webhook URL Postmark posts to, is the only
-	supported protection. Compared with hmac.compare_digest to avoid a
-	timing side-channel on the credential; on bytes, because it refuses
-	non-ASCII text.
+	auth is the only supported protection.
 	"""
 	login = _basic_auth_login(request)
 	if login is None:
-		return False
-	username, password = login
-
-	expected_username = os.environ.get("POSTMARK_WEBHOOK_USERNAME", "")
-	expected_password = os.environ.get("POSTMARK_WEBHOOK_PASSWORD", "")
-	if (
-		expected_username
-		and expected_password
-		and hmac.compare_digest(username.encode(), expected_username.encode())
-		& hmac.compare_digest(password.encode(), expected_password.encode())
-	):
-		return True
-
+		return None
 	try:
-		return tenant_login_matches(username, password)
+		return tenant_login(*login)
 	except Exception:
 		# Anything but a 403 makes Postmark retry for hours.
 		logger.exception("postmark_webhook: could not check the login.")
-		return False
+		return None
 
 
 @csrf_exempt
@@ -535,32 +521,35 @@ def postmark_webhook(request):
 	keeps retrying everything else, so a misconfigured credential should fail
 	once and loudly rather than hammer this endpoint for hours.
 
-	Every other outcome — including an unrecognised RecordType — returns 200
+	Every other outcome — including a payload that cannot be read — returns 200
 	quickly. Postmark retries any non-200, and Subscription Change events are
 	only retried for ~21 minutes, so slow or wrongly-erroring responses
 	genuinely lose data. handle_email_event and handle_subscription_change
 	are both written to never raise, for the same reason: a bug in either
 	must not turn a webhook call into a non-200 response.
 	"""
-	if not _postmark_webhook_authorized(request):
+	record = _postmark_webhook_record(request)
+	if record is None:
 		return HttpResponse(status=403)
 
 	try:
 		payload = json.loads(request.body)
-	except (ValueError, UnicodeDecodeError):
-		logger.warning("postmark_webhook: request body is not valid JSON.")
-		return HttpResponse(status=400)
+	except Exception:
+		logger.warning("postmark_webhook: request body is not valid JSON.", exc_info=True)
+		return HttpResponse(status=200)
 
 	if not isinstance(payload, dict):
 		logger.warning("postmark_webhook: request body is not a JSON object.")
-		return HttpResponse(status=400)
+		return HttpResponse(status=200)
 
 	record_type = payload.get("RecordType")
+	if not isinstance(record_type, str):
+		record_type = ""
 	if record_type == "SubscriptionChange":
 		# SuppressionEvent (above) is the sole record for this type — do
 		# NOT also call handle_email_event here. See that function's
 		# docstring for why: it's not an oversight.
-		handle_subscription_change(payload)
+		handle_subscription_change(payload, record)
 	elif record_type in _POSTMARK_KNOWN_RECORD_TYPES:
 		handle_email_event(payload)
 	else:

@@ -38,15 +38,20 @@ def _record_for(username):
 	return OrganizationCredentials.objects.filter(organization_id=pk).first()
 
 
-def tenant_login_matches(username, password):
-	"""Whether this username and password belong to a site or organisation."""
+def tenant_login(username, password):
+	"""
+	The CustomSetting or OrganizationCredentials this username and password
+	belong to, or None.
+	"""
 	record = _record_for(username)
 	if record is None:
-		return False
+		return None
 	expected = (record.postmark_webhook_password or "").strip()
 	if not expected:
-		return False
-	return hmac.compare_digest(password.encode("utf-8"), expected.encode("utf-8"))
+		return None
+	if not hmac.compare_digest(password.encode("utf-8"), expected.encode("utf-8")):
+		return None
+	return record
 
 
 def _api_host(site_id):
