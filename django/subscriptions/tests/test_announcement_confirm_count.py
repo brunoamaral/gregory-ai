@@ -8,10 +8,10 @@ from gregory.models import Team
 from subscriptions.models import (
 	Announcement,
 	AnnouncementRecipient,
-	Lists,
 	ListSubscription,
 	Subscribers,
 )
+from subscriptions.tests.helpers import create_list
 
 
 class AnnouncementConfirmCountTest(TestCase):
@@ -34,7 +34,7 @@ class AnnouncementConfirmCountTest(TestCase):
 		cls.site = Site.objects.get_or_create(
 			id=30, defaults={"domain": "confirm.example.com", "name": "Confirm"}
 		)[0]
-		cls.lst = Lists.objects.create(
+		cls.lst = create_list(
 			list_name="Confirm List", team=cls.team, site=cls.site
 		)
 

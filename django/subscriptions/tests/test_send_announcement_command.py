@@ -15,7 +15,8 @@ from django.test import TestCase
 from organizations.models import Organization
 from gregory.models import Team
 from sitesettings.models import CustomSetting
-from subscriptions.models import Announcement, ListSubscription, Lists, Subscribers
+from subscriptions.models import Announcement, ListSubscription, Subscribers
+from subscriptions.tests.helpers import create_list
 
 SEND_EMAIL_TARGET = "subscriptions.utils.announcement_send.send_email"
 
@@ -40,9 +41,12 @@ class SendAnnouncementCommandTest(TestCase):
 		cls.site.domain = "cmd.example.com"
 		cls.site.save()
 		CustomSetting.objects.create(
-			site=cls.site, title="Cmd CS", api_domain="api.cmd.example.com"
+			site=cls.site,
+			title="Cmd CS",
+			api_domain="api.cmd.example.com",
+			postmark_api_token="cmd-token",
 		)
-		cls.lst = Lists.objects.create(
+		cls.lst = create_list(
 			list_name="Cmd List", team=cls.team, site=cls.site
 		)
 		cls.sub = Subscribers.objects.create(

@@ -38,8 +38,9 @@ from gregory.models import (
 )
 from organizations.models import Organization
 from sitesettings.models import CustomSetting
-from subscriptions.models import Lists, SentArticleNotification, Subscribers
+from subscriptions.models import SentArticleNotification, Subscribers
 from templates.emails.components.content_organizer import EmailRenderingPipeline
+from subscriptions.tests.helpers import create_list
 
 
 def _mock_ok_result():
@@ -77,7 +78,7 @@ class LatestResearchDeltaTestCase(TestCase):
 			email="lr@example.com",
 			active=True,
 		)
-		self.digest_list = Lists.objects.create(
+		self.digest_list = create_list(
 			list_name="LR Digest",
 			weekly_digest=True,
 			team=self.team,

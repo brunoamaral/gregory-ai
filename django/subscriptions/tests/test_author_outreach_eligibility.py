@@ -29,12 +29,12 @@ from subscriptions.models import (
 	AuthorContactOptOut,
 	AuthorOutreach,
 	AuthorOutreachCampaign,
-	Lists,
 	SentArticleNotification,
 	Subscribers,
 	SuppressionEvent,
 )
 from subscriptions.utils.author_outreach import eligible_authors
+from subscriptions.tests.helpers import create_list
 
 
 class AuthorOutreachEligibilityTests(TestCase):
@@ -79,7 +79,7 @@ class AuthorOutreachEligibilityTests(TestCase):
 		)
 		if list_kwargs:
 			list_defaults.update(list_kwargs)
-		digest_list = Lists.objects.create(**list_defaults)
+		digest_list = create_list(**list_defaults)
 		digest_list.subjects.add(subject)
 
 		campaign_defaults = dict(

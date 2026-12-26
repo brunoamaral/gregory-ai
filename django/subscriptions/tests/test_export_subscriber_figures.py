@@ -32,6 +32,7 @@ from subscriptions.models import (
 	SubscriberSiteProfile,
 	SuppressionEvent,
 )
+from subscriptions.tests.helpers import create_list
 
 JOINED = datetime(2026, 3, 10, 12, tzinfo=dt_timezone.utc)
 
@@ -117,7 +118,7 @@ class ExportSubscriberFiguresTests(TestCase):
 			)
 
 	def _list(self, name, site):
-		return Lists.objects.create(list_name=name, team=self.team, site=site)
+		return create_list(list_name=name, team=self.team, site=site)
 
 	def _subscriber(self, number):
 		return Subscribers.objects.create(

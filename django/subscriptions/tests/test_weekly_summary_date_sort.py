@@ -37,8 +37,9 @@ from gregory.models import (
 )
 from organizations.models import Organization
 from sitesettings.models import CustomSetting
-from subscriptions.models import Lists, Subscribers
+from subscriptions.models import Subscribers
 from templates.emails.components.content_organizer import EmailContentOrganizer
+from subscriptions.tests.helpers import create_list
 
 
 class TestWeeklySummaryDateSort(TestCase):
@@ -64,7 +65,7 @@ class TestWeeklySummaryDateSort(TestCase):
 			subject_slug="date-sort-subject-b",
 		)
 
-		self.digest_list = Lists.objects.create(
+		self.digest_list = create_list(
 			list_name="Date Sort Digest",
 			weekly_digest=True,
 			team=self.team,
@@ -274,7 +275,7 @@ class TestEmailContentOrganizerDateMode(TestCase):
 		)
 
 	def _make_list(self, sort_order):
-		lst = Lists.objects.create(
+		lst = create_list(
 			list_name=f"List {sort_order}",
 			weekly_digest=True,
 			team=self.team,

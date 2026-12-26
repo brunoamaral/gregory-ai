@@ -29,7 +29,8 @@ from gregory.models import (
 )
 from organizations.models import Organization
 from sitesettings.models import CustomSetting
-from subscriptions.models import Lists, Subscribers
+from subscriptions.models import Subscribers
+from subscriptions.tests.helpers import create_list
 
 
 class TestWeeklySummaryRelevancySort(TestCase):
@@ -52,7 +53,7 @@ class TestWeeklySummaryRelevancySort(TestCase):
 		)
 
 		# List created WITHOUT specifying article_sort_order — should default to 'relevancy'
-		self.digest_list = Lists.objects.create(
+		self.digest_list = create_list(
 			list_name="Relevancy Digest",
 			weekly_digest=True,
 			team=self.team,
@@ -164,7 +165,7 @@ class TestWeeklySummaryRelevancySort(TestCase):
 
 	def test_relevancy_mode_default_for_existing_lists(self):
 		"""A list created without specifying article_sort_order has 'relevancy' as default."""
-		fresh_list = Lists.objects.create(
+		fresh_list = create_list(
 			list_name="Fresh List",
 			weekly_digest=True,
 			team=self.team,

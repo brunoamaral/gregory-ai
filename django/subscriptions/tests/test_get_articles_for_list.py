@@ -12,8 +12,8 @@ from django.test import TestCase
 from django.utils import timezone
 from gregory.models import Articles, ArticleSubjectRelevance, Subject, Team
 from organizations.models import Organization
-from subscriptions.models import Lists
 from subscriptions.management.commands.utils.subscription import get_articles_for_list
+from subscriptions.tests.helpers import create_list
 
 
 class GetArticlesForListTest(TestCase):
@@ -28,7 +28,7 @@ class GetArticlesForListTest(TestCase):
 		self.subject_b = Subject.objects.create(
 			subject_name="Subject B", team=self.team, subject_slug="subject-b"
 		)
-		self.admin_list = Lists.objects.create(
+		self.admin_list = create_list(
 			list_name="Admin Summary List",
 			admin_summary=True,
 			team=self.team,
