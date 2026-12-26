@@ -6,8 +6,9 @@ import django
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "gregory.tests.test_settings")
 django.setup()
 
-from django.test import TestCase, RequestFactory
+from django.test import TestCase, RequestFactory, SimpleTestCase, override_settings
 from django.contrib.sites.models import Site
+from django.core.exceptions import ImproperlyConfigured
 from django.conf import settings
 from organizations.models import Organization
 from gregory.models import Team
@@ -21,6 +22,7 @@ from subscriptions.views import (
 	_resolve_site_from_request,
 	_site_allowed_domains,
 )
+from admin.settings import _parse_site_id
 from subscriptions.tests.helpers import create_list
 
 
@@ -546,3 +548,106 @@ class CheckOriginAllowedTest(TestCase):
 			allowed_domains="partner.org",
 		)
 		self.assertFalse(_check_origin_allowed("evil.com", self.site))
+
+
+class ErrorRedirectSiteTest(TestCase):
+	"""Where subscribe_view redirects when the request's lists name no single site."""
+
+	def setUp(self):
+		self.factory = RequestFactory()
+		org = Organization.objects.create(name="Redirect Org")
+		self.team = Team.objects.create(organization=org, name="Red", slug="red")
+		self.default_site, _ = Site.objects.update_or_create(
+			id=settings.SITE_ID,
+			defaults={"domain": "example.com", "name": "example"},
+		)
+		self.second_site = Site.objects.create(domain="second.org", name="second")
+		Site.objects.clear_cache()
+		self.addCleanup(Site.objects.clear_cache)
+
+	def _post(self, list_ids=("99999",), **headers):
+		data = {"first_name": "A", "last_name": "B", "email": "a@b.org"}
+		if list_ids:
+			data["list"] = list(list_ids)
+		request = self.factory.post("/subscribe/", data, **headers)
+		with self.assertLogs("subscriptions.views", level="WARNING"):
+			return subscribe_view(request)
+
+	def assertRedirectsToError(self, response, base):
+		self.assertEqual(response.status_code, 302)
+		self.assertEqual(response["Location"], f"{base}/error/")
+		self.assertFalse(Subscribers.objects.exists())
+
+	@override_settings(ALLOWED_HOSTS=["testserver", "api.second.org"])
+	def test_unknown_or_no_list_goes_to_the_requesting_site(self):
+		cases = (
+			({"HTTP_ORIGIN": "https://second.org"}, "https://second.org"),
+			({"HTTP_ORIGIN": "https://www.second.org"}, "https://www.second.org"),
+			({"HTTP_REFERER": "https://second.org/join/"}, "https://second.org"),
+			({"HTTP_HOST": "api.second.org"}, "http://second.org"),
+		)
+		for list_ids in (("99999",), (), ("abc",), ("",), ("9" * 30,)):
+			for headers, base in cases:
+				with self.subTest(list_ids=list_ids, headers=headers):
+					self.assertRedirectsToError(self._post(list_ids, **headers), base)
+
+	def test_redirect_stays_on_our_domains(self):
+		headers = (
+			{"HTTP_ORIGIN": "https://evil.test"},
+			{"HTTP_ORIGIN": "https://evil-second.org"},
+			{"HTTP_ORIGIN": "https://second.org.evil.test"},
+			{"HTTP_ORIGIN": "https://second.org@evil.test"},
+			{"HTTP_REFERER": "https://evil.test/?next=second.org"},
+			{"HTTP_HOST": "evil.test"},
+			{"HTTP_ORIGIN": "javascript:alert(1)"},
+			{"HTTP_ORIGIN": "null"},
+			{"HTTP_ORIGIN": "https://[::1"},
+			{"HTTP_REFERER": "http://second.org]/"},
+		)
+		for header in headers:
+			with self.subTest(header=header):
+				self.assertRedirectsToError(self._post(**header), "http://example.com")
+
+	def test_odd_scheme_on_our_domain_is_not_echoed(self):
+		for origin in ("javascript://second.org", "ftp://second.org", "//second.org"):
+			with self.subTest(origin=origin):
+				self.assertRedirectsToError(
+					self._post(HTTP_ORIGIN=origin), "http://second.org"
+				)
+
+	def test_malformed_origin_with_a_valid_list_is_rejected(self):
+		lst = create_list(list_name="Daily", team=self.team)
+		response = self._post((str(lst.pk),), HTTP_ORIGIN="https://[::1")
+		self.assertRedirectsToError(response, f"http://{lst.site.domain}")
+
+	def test_site_id_is_the_last_resort(self):
+		with override_settings(SITE_ID=self.second_site.pk):
+			Site.objects.clear_cache()
+			self.assertRedirectsToError(self._post(), "http://second.org")
+			self.assertRedirectsToError(
+				self._post((), HTTP_ORIGIN="https://evil.test"), "http://second.org"
+			)
+
+	def test_lists_spanning_sites_use_the_default_site(self):
+		first = create_list(list_name="One", team=self.team, site=self.default_site)
+		second = create_list(list_name="Two", team=self.team, site=self.second_site)
+		response = self._post(
+			(str(first.pk), str(second.pk)), HTTP_ORIGIN="https://second.org"
+		)
+		self.assertRedirectsToError(response, "http://example.com")
+
+
+class ParseSiteIdTest(SimpleTestCase):
+	def test_unset_or_blank_is_site_one(self):
+		for value in (None, "", "  "):
+			self.assertEqual(_parse_site_id(value), 1)
+
+	def test_positive_integer(self):
+		self.assertEqual(_parse_site_id("3"), 3)
+		self.assertEqual(_parse_site_id(" 12 "), 12)
+
+	def test_anything_else_is_refused(self):
+		for value in ("abc", "0", "-1", "1.5", "+3", "\u00b2"):
+			with self.subTest(value=value):
+				with self.assertRaisesMessage(ImproperlyConfigured, "SITE_ID"):
+					_parse_site_id(value)

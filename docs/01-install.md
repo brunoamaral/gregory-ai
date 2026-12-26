@@ -64,6 +64,15 @@ An unauthenticated or wrongly-authenticated request gets a 403 (by design —
 Postmark stops retrying on 403), so check that the username and password
 were entered whole.
 
+`SITE_ID` is optional and defaults to 1. It names the default site, which the app
+uses when nothing else says which site is meant: for example, to choose where a
+subscription form with no valid list redirects when the request comes from no
+known domain. Its value is the site's id, the number in the address of its page
+under **Sites** in the admin (`/admin/sites/site/3/change/` is site 3). It must
+be an existing site, or every request fails. Restart the app after changing it
+(`docker compose up -d gregory`). It is separate from `GREGORY_MCP_SITE_ID`,
+which pins the MCP server to one tenant.
+
 ### 2. Start the containers
 
 ```bash

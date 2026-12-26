@@ -4,6 +4,8 @@ import base64
 import logging
 from pathlib import Path
 
+from django.core.exceptions import ImproperlyConfigured
+
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -39,7 +41,22 @@ if SECRET_KEY == 'DEFAULT SECRET_KEY':
         raise ValueError("SECRET_KEY environment variable must be set in production.")
     logging.warning("Using default SECRET_KEY for development. DO NOT use in production!")
 
-SITE_ID = 1
+
+
+def _parse_site_id(value):
+	"""The SITE_ID environment variable as an int; 1 when unset or blank."""
+	value = (value or '').strip()
+	if not value:
+		return 1
+	if not value.isdecimal() or int(value) < 1:
+		raise ImproperlyConfigured(
+			f"SITE_ID must be a positive integer, the id of a site; got {value!r}."
+		)
+	return int(value)
+
+
+# The default site, used when nothing else says which site is meant.
+SITE_ID = _parse_site_id(os.environ.get('SITE_ID'))
 
 # FERNET SECRET KEY — used to encrypt sensitive database fields.
 _fernet_raw = os.environ.get('FERNET_SECRET_KEY', '')

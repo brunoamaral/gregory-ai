@@ -216,6 +216,20 @@ Each Site has:
   - **Sender email prefix** — local part of the `From` address (default: `gregory`)
     - Example: prefix `ms-research` on domain `example.com` → `ms-research@example.com`
 
+### The default site (`SITE_ID`)
+
+`SITE_ID` in `.env` names the default site, used when nothing else says which
+site is meant. A subscription request that names no valid list redirects to the
+site it came from, judged by its `Origin`, `Referer` or host, and falls back to
+the default site. A request whose lists belong to several sites is checked against
+the default site.
+
+Set it to the site's id, shown in the address of its page under **Sites**
+(`/admin/sites/site/3/change/` is site 3). It defaults to 1. It must be an
+existing site, or every request fails, so change `.env` before deleting the
+default site. Restart the app after changing it. It is separate from
+`GREGORY_MCP_SITE_ID`, which pins the MCP server to one tenant.
+
 ---
 
 ## Linking Sites to Organisations
