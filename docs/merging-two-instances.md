@@ -20,7 +20,7 @@ The command reads the other instance's tables from a separate schema of this dat
 
 **Superusers are imported without that right.** Being one on the other instance is no reason to see this one's subscribers. The report says how many there were.
 
-**Opting out wins.** Someone who opted out of everything on the other instance, but is active here, is imported with their old subscriptions turned off. Someone who opted out of everything here stays opted out.
+**Opting out wins.** Someone who opted out of everything on the other instance, but is active here, is imported with their old subscriptions turned off. Someone who opted out of everything here stays opted out. Suppression events come along with the site and organisation they came from, and lifting one cannot turn back on someone who opted out here.
 
 **Left behind:** edit history, the admin log, records of failed and delivered emails, labs and medicines. Labs are rebuilt by the pipeline, and medicines come from the same regulators on every instance. Keep the other instance's dump as the archive.
 
@@ -116,7 +116,7 @@ The other instance must run a recent version of Gregory. If it does not, update 
 
     Put these before the others: they have no `last`, so the list and site lines still apply. Test one old link of each kind.
 
-11. **Point the other site's address here**: DNS, nginx, the certificate, `EXTRA_ALLOWED_HOSTS` and `CORS_ALLOWED_ORIGINS`. Point its Postmark webhook here too, with this instance's webhook password. Until then, bounces and opt-outs are lost.
+11. **Point the other site's address here**: DNS, nginx, the certificate, `EXTRA_ALLOWED_HOSTS` and `CORS_ALLOWED_ORIGINS`. Point its Postmark webhook here too, with the username and password shown on the imported site or organisation page. The ids in the username change, and the password is new, because it is saved again with the token. Until then, bounces and opt-outs are lost.
 
 12. **Read the first emails before they go out.** Run `send_weekly_summary --dry-run`, and check who would get what. Then turn this instance's jobs back on. **Never restart the other instance's jobs**, or its subscribers get everything twice.
 

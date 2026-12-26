@@ -349,19 +349,20 @@ error response as "no response" and loses the actual status and error code.
 class of bug can't recur.
 
 When `error_code == 406` (`subscriptions.utils.postmark.POSTMARK_INACTIVE_RECIPIENT`),
-the subscriber is deactivated globally via
-`subscriptions.utils.suppression.deactivate_subscribers` — the same helper the
-admin "Disable all emails" action uses (see the `Subscribers.active` field
-above: it's a global switch, not a per-list one), so the two paths can't
-drift. A hard bounce, a spam complaint, and a manual suppression are all
-treated the same way: the address must not be mailed again from *any* list,
-not just the one that triggered the 406. Any other non-200 response is
-recorded as a normal failure without touching the subscriber's active state.
+Postmark does not say why the address is blocked, so only the lists on sites
+that use the same Postmark credentials are turned off.
+`Subscribers.active` is not changed, and the person's lists on other tenants
+carry on. For a dead address, each other tenant makes one more attempt and then
+stops too. All four senders that mail subscribers (weekly digest, admin summary,
+trial notification, announcement) do this through
+`subscriptions.utils.suppression.suppress_after_406`. Author outreach only marks
+its own row as skipped. Any other non-200 response is recorded as a failure and
+changes nothing.
 
 Every outcome is visible in `FailedNotification` (`reason` holds the detail
-string from `classify_postmark_response`), and a 406 additionally shows up in
-`Subscribers.active` going to `False` — check the model's change history for
-when and why.
+string from `classify_postmark_response`; announcements use
+`AnnouncementRecipient`), and a 406 also writes a `ReactiveSendFailure` row in
+`SuppressionEvent`.
 
 A connection-level failure (timeout, DNS, reset) from the `send_email` call
 itself is also caught (`requests.RequestException`) and recorded as a
@@ -370,9 +371,9 @@ single dropped connection could skip every remaining subscriber and list for
 that cron invocation with no record of it happening.
 
 This reactive path never goes away: it is the only thing that catches a
-suppression whose webhook (below) was lost. Both paths converge on
-`subscriptions.utils.suppression.deactivate_subscribers` so they cannot
-drift.
+suppression whose webhook (below) was lost. Both paths, and the admin, turn
+email off through `subscriptions.utils.suppression.deactivate_subscribers`, so
+they cannot drift.
 
 ---
 
@@ -418,32 +419,57 @@ the username and password go under **Custom headers and basic auth** in
 Postmark's webhook form. Postmark does
 **not** support HMAC webhook signatures — despite a TypeScript sample in
 their docs implying otherwise, there is no signature header to verify, so
-none is implemented. Two kinds of login are accepted, and behave the same:
-
-- a site's or organisation's own (`site-<id>` or `org-<id>`, with a generated
-  password; the admin page shows the URL, username and password)
-- `POSTMARK_WEBHOOK_USERNAME` / `POSTMARK_WEBHOOK_PASSWORD` from the
-  environment, never in the repo
-
-Both are compared with `hmac.compare_digest`. A missing/wrong credential returns **403**, not
+none is implemented. Each site or organisation with a Postmark token has its
+own login: `site-<id>` or `org-<id>`, with a generated password. Its admin page
+shows the URL, username and password. There is no server-wide login. The
+password is compared with `hmac.compare_digest`. A missing or wrong credential returns **403**, not
 401 — Postmark stops retrying on 403 and keeps retrying everything else, so a
 misconfigured credential fails once and loudly instead of retrying for hours.
 
+Every authenticated request gets a **200**, including one with a body that
+cannot be read. Failures inside are logged.
+
+### Which tenant an event came from
+
+The login names the **source**: a site's record or an organisation's. Its sites
+are:
+
+| Login | Sites |
+|:--|:--|
+| `site-<id>` | That site. |
+| `org-<id>` | The organisation's sites that have no token of their own. |
+
+If the event carries a `MessageID` we have on record, that message's site is
+added, provided it belongs to the same organisation. This covers a site that has
+since moved to its own Postmark server.
+
+If this gives no sites, the event is recorded and flagged, and nothing changes.
+That includes hard bounces.
+
+### What each suppression turns off
+
+| Cause | Lists turned off | `Subscribers.active` |
+|:--|:--|:--|
+| Hard bounce | All, on every site | Off |
+| Manual unsubscribe, spam complaint or unknown reason | Those on the source's sites | Unchanged |
+| Postmark refuses a send (406) | Those on the sites sharing the credentials used | Unchanged |
+| Admin "Disable all emails" | All | Off |
+| Unsubscribe links in emails | What the link names | Off for the "all" link |
+
 ### Idempotency and ordering
 
-Deduplication key is **`(RecordType, Recipient, ChangedAt)`**, enforced by a
-DB constraint on `SuppressionEvent` — **not** `MessageID` as Postmark's own
-docs suggest. Postmark sends an all-zero placeholder `MessageID`
-(`00000000-0000-0000-0000-000000000000`) for Subscription Change events with
-no originating message (e.g. a manual suppression made in the Postmark UI),
-so deduping on `MessageID` alone would collapse every such event into one and
-silently drop the rest. `MessageID` is still recorded as data.
+Deduplication key is **`(RecordType, Recipient, ChangedAt, source)`**, enforced
+by constraints on `SuppressionEvent`, so two tenants can report the same person
+at the same moment. It is **not** `MessageID` as Postmark's own docs suggest:
+Postmark sends an all-zero placeholder `MessageID` for Subscription Change
+events with no originating message (e.g. a manual suppression made in the
+Postmark UI), so deduping on it would collapse every such event into one.
+`MessageID` is still recorded as data.
 
-Events can arrive out of order. Each incoming event's `ChangedAt` is compared
-against the most recent `ChangedAt` already recorded for that recipient;
-anything older is recorded (`action_taken="record_only"`) but never changes
-subscription state, so a stale suppress landing after a newer unsuppress (or
-the reverse) can't win.
+Events can arrive out of order. Each event's `ChangedAt` is compared with the
+Subscription Change events already recorded **from the same source** for that
+recipient. An older one is recorded (`action_taken="record_only"`) and changes
+nothing. Events from other tenants, admin actions and 406s are not compared.
 
 An unrecognised `Recipient` (test send, old address, different system on the
 same host) is recorded with `subscriber=NULL` — never an error, never a
@@ -456,60 +482,81 @@ for reactivation. See
 [02.1-database-tables-and-fields.md](02.1-database-tables-and-fields.md) for
 the full field list. The field that matters most is
 `deactivated_list_subscription_ids`: the exact `ListSubscription` IDs a
-suppression turned off, captured by `deactivate_subscribers` at suppression
-time. Before this model existed, deactivation used `queryset.update()`
-exclusively, which bypasses simple-history's `post_save` hook — measured on
-production data, roughly 82% of past deactivations left no reconstructable
-trace of what they had changed. Reactivation restores exactly this recorded
-set, never a guess at "everything the subscriber probably still wants."
+suppression turned off. Reactivation restores only what is recorded there,
+never a guess at "everything the subscriber probably still wants."
 
-`record_type` distinguishes the three paths that can deactivate a
-subscriber, all funnelled through `deactivate_subscribers`:
-`SubscriptionChange` (this webhook), `ReactiveSendFailure` (the 406 path
-above), `AdminManual` (the admin "Disable all emails" bulk action). Only
-`SubscriptionChange` events carry a Postmark `SuppressionReason`
-(`HardBounce` / `SpamComplaint` / `ManualSuppression`) — the other two are
-never auto-restored by an incoming unsuppress, because their cause is
-unrelated to Postmark's own suppression list.
+An event is **open** when it was applied (`action_taken="suppressed"`) and has
+no `resolved_at`.
+
+`record_type` distinguishes the three paths: `SubscriptionChange` (this
+webhook), `ReactiveSendFailure` (the 406 path above) and `AdminManual` (the
+admin).
+
+Deleting a site or organisation keeps its events, marked `source_removed`.
+Nothing can lift them.
 
 ### Reactivation policy
 
-| `SuppressionReason` on the unsuppress | Behaviour |
-|:--|:--|
-| `HardBounce` | auto-restore (subject to the staleness cap below) |
-| `ManualSuppression` | auto-restore (subject to the staleness cap below) |
-| `SpamComplaint` | **never** — sticky, see below |
-| anything else, or missing | record only, flagged for review |
+Postmark sends `SuppressionReason` and `MessageID` as null when a suppression is
+lifted, so the **original** suppression decides. An unsuppress acts on the open
+events from the same source. It is recorded and flagged, and restores nothing,
+if any of these is true:
 
-"Restore" means both the `Subscribers.active` flag **and** the exact
-`ListSubscription` rows named in the original suppression's
-`deactivated_list_subscription_ids` — restoring only the global flag is a
-no-op in practice, since the subscriber would still hold no active list
-subscriptions. Restoring exactly that recorded set (and nothing else) is what
-prevents re-subscribing someone to a list they had already left on their own
-before the suppression happened.
+- there is no open `SubscriptionChange` event from that source
+- the original events or the unsuppress mention a spam complaint, including a
+  complaint that arrived late
+- the latest open `SubscriptionChange` is more than 365 days older than the
+  unsuppress (`REACTIVATION_MAX_AGE`, a module constant because it is a policy
+  decision)
+- its reason is not `HardBounce` or `ManualSuppression`
+- the unsuppress carries a reason, and it is not one of those two
+
+Otherwise it takes the subscriptions those events turned off and holds back any
+that another open event still covers: a global one, or one whose source's sites
+include the list's site. Held-back subscriptions move to that event and return
+when it is lifted. The rest are restored and the source's events are marked
+resolved. `Subscribers.active` goes back on only when no global suppression is
+open, and never if the person had switched all emails off themselves.
+
+| Situation | Result |
+|:--|:--|
+| A suppresses, then B lifts | Nothing changes for A. |
+| A hard bounces, the person unsubscribes at B, then A lifts | A's lists return, B's do not. |
+| A and B both hard bounce, then A lifts | Nothing is sent until B lifts too, then both return. |
+| An admin disables all emails, then Postmark lifts | The admin's choice stands. |
 
 **Spam complaints are sticky.** A complaint is a recorded objection to
 processing and outranks a later unsuppress, including one performed by staff
-in the Postmark UI. There is no automatic path back from `SpamComplaint`; a
-human override would need to be an explicit, recorded admin action, not a
-side effect of a webhook.
+in the Postmark UI. There is no automatic path back from `SpamComplaint`.
 
-The semantics of the `Origin` field (`Recipient` / `Customer`) on an
-*unsuppress* event are not established by Postmark's documentation, so it is
-recorded but never used to gate reactivation — only `SuppressionReason` and
-the staleness cap decide.
+The `Origin` field on an unsuppress is recorded but never decides anything.
 
-**Staleness cap** — `subscriptions.utils.postmark_webhook.REACTIVATION_MAX_AGE`
-(365 days, a module constant rather than a Django setting, since it's a
-policy decision that shouldn't be changed without revisiting the reasoning).
-Auto-restore requires the original suppression to be less than 365 days old,
-measured from that original event's `ChangedAt`. **When no matching
-`SuppressionEvent` exists at all — true for every suppression that predates
-this model — reactivation fails safe and does not restore.** This is
-intentional, not a gap to fix: an unsuppress for one of those subscribers
-will always show up in the admin as recorded-and-flagged, because their age
-and prior subscription state are both unknowable.
+### What the person or an admin changes meanwhile
+
+- **Unsubscribing while suppressed** removes those subscriptions from the open
+  events, so a later lift leaves them off.
+- **Signing up again** through the form, or an admin turning a subscription back
+  on, also removes it from the open events. The form does not change
+  `Subscribers.active`.
+- **Turning `active` back on** in the admin (bulk action or subscriber page)
+  resolves the person's open admin events, and open 406 events with no source.
+  It restores no subscriptions. Events from a tenant stay open.
+
+### Events recorded before sources
+
+Older events have no source. The migration marks applied ones as global, and
+closes those since restored or whose subscriber is active. Until they are
+attached to a tenant, a reactivation from Postmark is recorded but not applied:
+
+```bash
+docker exec gregory python manage.py assign_suppression_source --organization 1
+docker exec gregory python manage.py assign_suppression_source --organization 1 --commit
+```
+
+Use `--site <id>` for a site's own Postmark account. Without `--commit` nothing
+is saved. It touches only webhook events without a source. If their payloads name
+several Postmark `ServerID`s, choose one with `--server-id`. People already
+switched off stay off.
 
 ### Retry behaviour and why the endpoint responds fast
 

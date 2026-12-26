@@ -107,8 +107,9 @@ time. See [First-run runbook](#first-run-runbook) below.
 5. The author has a non-empty `Authors.emails`, a set `Authors.ORCID`,
    `orcid_verified_email=True`, and `orcid_claimed=True`.
 6. The address is not in `AuthorContactOptOut`, does not belong to a
-   `Subscribers` row with `active=False`, and has no `SuppressionEvent`
-   whose most recent row has `suppress_sending=True`.
+   `Subscribers` row with `active=False`, has no open `SuppressionEvent`, and
+   for no Postmark account is its latest Subscription Change a suppression. A
+   reactivation at one tenant does not hide a suppression at another.
 7. No `AuthorOutreach` row already exists for `(site, author)`, in any
    status, from any campaign.
 8. Every author on a qualifying paper is eligible — ORCID gives no reliable
@@ -533,8 +534,8 @@ and are one-off in any case. Run them by hand, per the
 ## Postmark setup
 
 The webhook endpoint and its credentials already exist and do not change:
-`POST /webhooks/`, HTTP basic auth via `POSTMARK_WEBHOOK_USERNAME` /
-`POSTMARK_WEBHOOK_PASSWORD`, configured on the broadcast message stream —
+`POST /webhooks/`, HTTP basic auth with the site's or organisation's own login,
+configured on the broadcast message stream —
 see [subscriptions.md § Suppression and Reactivation Webhook](subscriptions.md#suppression-and-reactivation-webhook)
 for the full contract. Author outreach only changes which event types that
 same webhook is subscribed to.

@@ -57,15 +57,8 @@ under **Basic auth credentials**. Enable **Delivery, Bounce, Open, and
 Subscription Change**. **Generate a new password** replaces the password; enter
 the new one in Postmark afterwards.
 
-One login for the whole server still works as well:
-
-```bash
-POSTMARK_WEBHOOK_USERNAME=choose-a-username
-POSTMARK_WEBHOOK_PASSWORD=choose-a-strong-password
-```
-
-The URL is then `https://<your-domain>/webhooks/`, with that username and
-password as the basic auth credentials.
+Add it to every Postmark server you use. The login also tells Gregory which
+tenant an event is about.
 
 An unauthenticated or wrongly-authenticated request gets a 403 (by design —
 Postmark stops retrying on 403), so check that the username and password
