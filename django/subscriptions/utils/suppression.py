@@ -19,7 +19,7 @@ import logging
 from typing import NamedTuple
 
 from django.db import transaction
-from django.db.models import Max, Q
+from django.db.models import Q
 from django.utils import timezone
 
 from gregory.models import OrganizationSite
@@ -386,14 +386,15 @@ def opted_out_by_choice(subscriber):
 
 def last_opt_out(subscriber):
 	"""
-	The history id of the last time they opted out of everything, or 0 if that
-	was before the reason was recorded.
+	The history row of the last time they opted out of everything, or None if
+	that was before the reason was recorded.
 	"""
 	return (
 		subscriber.history.filter(
 			history_change_reason__in=[OPTED_OUT, OPTED_OUT_AGAIN]
-		).aggregate(last=Max("history_id"))["last"]
-		or 0
+		)
+		.order_by("-history_id")
+		.first()
 	)
 
 

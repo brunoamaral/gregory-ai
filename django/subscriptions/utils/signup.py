@@ -107,17 +107,22 @@ def request_confirmation(subscriber_id, lists, *, source_site, profile=""):
 		if not opted_out_by_choice(subscriber):
 			logger.info("Signup ignored: subscriber %s stays off.", subscriber_id)
 			return
+		since = timezone.now() - LINK_MAX_AGE
+		opt_out = last_opt_out(subscriber)
+		if opt_out:
+			# Links from before it no longer work.
+			since = max(since, opt_out.history_date)
 		if EmailMessage.objects.filter(
 			recipient=subscriber.email,
 			tag=CONFIRMATION_TAG,
 			accepted=True,
-			sent_at__gt=timezone.now() - LINK_MAX_AGE,
+			sent_at__gt=since,
 		).exists():
 			return
-		_send_confirmation(subscriber, lists, source_site, profile)
+		_send_confirmation(subscriber, lists, source_site, profile, opt_out)
 
 
-def _send_confirmation(subscriber, lists, source_site, profile):
+def _send_confirmation(subscriber, lists, source_site, profile, opt_out):
 	site = lists[0].site
 	settings = CustomSetting.objects.filter(site=site).order_by("pk").first()
 	credentials = get_postmark_credentials(site)
@@ -135,7 +140,7 @@ def _send_confirmation(subscriber, lists, source_site, profile):
 			"lists": [lst.pk for lst in lists],
 			"site": source_site.pk if source_site else None,
 			"profile": profile,
-			"opt_out": last_opt_out(subscriber),
+			"opt_out": opt_out.history_id if opt_out else 0,
 		},
 		salt=_SALT,
 	)
@@ -211,7 +216,8 @@ class Signup:
 	@property
 	def superseded(self):
 		"""They have opted out of everything again since the link was sent."""
-		return bool(self.subscriber) and last_opt_out(self.subscriber) > self.opt_out
+		opt_out = last_opt_out(self.subscriber) if self.subscriber else None
+		return opt_out is not None and opt_out.history_id > self.opt_out
 
 	@property
 	def allowed(self):

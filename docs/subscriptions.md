@@ -136,7 +136,9 @@ then, using it twice does no harm.
 
 **An address gets at most one confirmation email every 7 days**, the time a link
 works. The count is of `EmailMessage` rows tagged `signup_confirmation` that
-Postmark accepted, so after a failed send the person can try again at once. The
+Postmark accepted, so after a failed send the person can try again at once. It
+starts over when they opt out of everything again with the link in an email,
+since that ends the earlier confirmation link; nothing else restarts it. The
 limit is shared by every site on the server. The email contains nothing typed
 into the form.
 

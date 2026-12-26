@@ -68,7 +68,7 @@ class SignUpBase(Base):
 		return [call.kwargs["json"] for call in self.postmark.call_args_list]
 
 	def link(self):
-		(email,) = self.emails()
+		email = self.emails()[-1]
 		url = re.search(r"https://\S+", email["TextBody"]).group()
 		self.assertIn(url, email["HtmlBody"])
 		return url
@@ -142,6 +142,7 @@ class SelfOptOutTests(SignUpBase):
 
 	def test_one_email_every_seven_days(self):
 		self.sign_up(self.a_list)
+		self.person.history.update(history_date=timezone.now() - timedelta(days=30))
 		for days, sent in ((6, 1), (8, 2)):
 			EmailMessage.objects.update(sent_at=timezone.now() - timedelta(days=days))
 			self.sign_up(self.b_list)
@@ -225,15 +226,47 @@ class SelfOptOutTests(SignUpBase):
 		)
 		self.assertState(False, False, active=False)
 
-	def test_opting_out_again_and_signing_up_again(self):
-		self.sign_up(self.a_list)
-		self.client.post(self.path())
-		self.opt_out_of_everything()
-		EmailMessage.objects.all().delete()
-		self.postmark.reset_mock()
+	def assertANewLinkIsSent(self, old):
 		self.sign_up(self.b_list)
-		self.client.post(self.path())
+		self.assertEqual(len(self.emails()), 2)
+		new = self.path()
+		self.sign_up(self.b_list)
+		self.assertEqual(len(self.emails()), 2)
+		self.assertContains(self.client.post(old), "no longer works", status_code=400)
+		self.assertState(False, False, active=False)
+		self.client.post(new)
 		self.assertState(False, True, active=True)
+
+	def test_signing_up_the_same_day_after_opting_out_again(self):
+		self.sign_up(self.a_list)
+		path = self.path()
+		self.client.post(path)
+		self.opt_out_of_everything()
+		self.assertANewLinkIsSent(old=path)
+
+	def test_the_same_when_the_first_link_was_not_used(self):
+		self.sign_up(self.a_list)
+		path = self.path()
+		self.opt_out_of_everything()
+		self.assertANewLinkIsSent(old=path)
+
+	def test_nothing_else_restarts_the_limit(self):
+		self.sign_up(self.a_list)
+		token = self.person.unsubscribe_token
+		for name, pk in (
+			("unsubscribe_list", self.a_list.pk),
+			("unsubscribe_site", self.a.site.pk),
+		):
+			self.client.post(reverse(name, args=[token, pk]))
+		self.suppress(self.a, "ManualSuppression")
+		self.lift(self.a)
+		self.in_admin(active=True)
+		self.in_admin(active=False)
+		# Resolved, so that only the limit can stop the email.
+		SuppressionEvent.objects.update(resolved_at=timezone.now())
+		self.person.history.update(history_user=None)
+		self.sign_up(self.a_list)
+		self.assertEqual(len(self.emails()), 1)
 
 	def test_an_address_typed_in_capitals(self):
 		self.sign_up(self.a_list, email=EMAIL.upper())
