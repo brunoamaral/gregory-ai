@@ -208,6 +208,8 @@ The authors section is off by default and appears in the index only when *Sitema
 
 On success the subscriber is created or updated and the browser redirects to `/thank-you/`. On failure it redirects to `/error/`.
 
+Someone who had opted out of everything also lands on `/thank-you/`, but has to confirm by email first — see [subscriptions.md § Signing up after switching off](subscriptions.md#signing-up-after-switching-off).
+
 ### Redirect domain
 
 The redirect base URL is not hardcoded. The view reads the `Origin` header (falling back to `Referer`) and checks whether that domain appears in the **Allowed Domains** field of at least one selected list. Configure allowed origins per list in the Django admin under **Subscriptions → Lists → Allowed Domains** as a comma-separated list:
@@ -728,6 +730,7 @@ Trials still carry editorial content **per organisation**, and each trial entry 
 | Sites | `GET /sites/` | None | Publicly readable sites as `{site_id, domain, name}`. **Unscoped by design** — it is the discovery entry point for callers that need a `site_id`, so it cannot require one. Everything returned is already public |
 | Tenants | `GET /tenants/` | None | MCP tenants — see [Discovering MCP tenants](#discovering-mcp-tenants) above. Never gated by site resolution; carries `Vary: Authorization` |
 | Subscriptions | `POST /subscriptions/new/` | `first_name`, `last_name`, `email`, `profile`, `list` | POST-only; `GET` returns `405` with `Allow: POST` |
+| Subscriptions | `GET`/`POST /subscriptions/confirm/{token}/` | `token` (path, signed, valid for 7 days) | Emailed to someone who opted out of everything and signed up again. `GET` asks and changes nothing; the `POST` from that page subscribes them. `400` when the link is invalid, too old or no longer allowed — see [subscriptions.md](subscriptions.md#signing-up-after-switching-off) |
 | Subscriptions | `GET`/`POST /subscriptions/unsubscribe/{token}/list/{list_id}/`, `…/site/{site_id}/`, `…/all/` | `token` (path, the subscriber's unsubscribe token) | Unsubscribe links in emails. `GET` shows a confirmation page and changes nothing (so a link scanner can't unsubscribe anyone); the `POST` from that page does it — see [subscriptions.md](subscriptions.md) |
 | Subscriptions | `GET`/`POST /subscriptions/author-optout/{token}/` | `token` (path, `AuthorOutreach.opt_out_token`) | Author outreach opt-out, same confirm-then-`POST` pattern — see [author-outreach.md](author-outreach.md) |
 | Webhooks | `POST /webhooks/` | Postmark payload | Postmark suppression and reactivation events — see [subscriptions.md](subscriptions.md) |

@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Confirm your subscription</title>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background: #f9fafb;
+            margin: 0;
+            padding: 40px 16px;
+            color: #111827;
+        }
+        .card {
+            max-width: 480px;
+            margin: 0 auto;
+            background: #ffffff;
+            border-radius: 8px;
+            box-shadow: 0 1px 4px rgba(0,0,0,.12);
+            padding: 40px 36px;
+        }
+        h1 { font-size: 1.4rem; margin-top: 0; }
+        p  { line-height: 1.6; color: #4b5563; }
+        li { line-height: 1.6; }
+        form { margin-top: 28px; }
+        button {
+            background: #1e3a8a;
+            color: #fff;
+            border: none;
+            border-radius: 6px;
+            padding: 10px 24px;
+            font-size: 1rem;
+            cursor: pointer;
+        }
+        button:hover { background: #172554; }
+    </style>
+</head>
+<body>
+<div class="card">
+{% if state == 'ask' %}
+    <h1>Confirm your subscription</h1>
+    <p>Send {{ signup.subscriber.email }} emails from:</p>
+    <ul>
+        {% for lst in signup.lists %}<li>{{ lst.list_name }}</li>
+        {% endfor %}
+    </ul>
+    <form method="post">
+        {% csrf_token %}
+        <button type="submit">Yes, subscribe me</button>
+    </form>
+{% elif state == 'done' %}
+    <h1>You are subscribed</h1>
+    <p>{{ signup.subscriber.email }} will receive emails from:</p>
+    <ul>
+        {% for lst in signup.lists %}<li>{{ lst.list_name }}</li>
+        {% endfor %}
+    </ul>
+{% elif state == 'expired' %}
+    <h1>This link no longer works</h1>
+    <p>It is incomplete, too old, or from before you last opted out. If you want our emails,
+    please sign up again.</p>
+{% else %}
+    <h1>We could not subscribe you</h1>
+    <p>Emails to this address are switched off and this link cannot turn them back on.
+    Please contact us.</p>
+{% endif %}
+</div>
+</body>
+</html>

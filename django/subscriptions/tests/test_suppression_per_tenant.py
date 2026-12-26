@@ -332,18 +332,18 @@ class ResubscribeWhileSuppressedTests(Base):
 			{"first_name": "P", "last_name": "Q", "email": EMAIL, "list": [self.a_list.pk]},
 			HTTP_ORIGIN=f"https://{self.a.site.domain}",
 		)
-		self.a_sub.refresh_from_db()
-		self.assertTrue(self.a_sub.is_active)
 
-	def test_the_suppression_does_not_block_it_and_the_lift_keeps_it(self):
+	def test_a_hard_bounce_blocks_it_and_the_lift_still_restores(self):
 		self.suppress(self.a)
 		self.resubscribe()
+		self.assertState(False, False, False)
 		self.lift(self.a)
 		self.assertState(True, True, True)
 
 	def test_leaving_again_is_not_undone_by_the_lift(self):
 		self.suppress(self.a, "ManualSuppression")
 		self.resubscribe()
+		self.assertState(True, True, True)
 		ListSubscription.objects.filter(pk=self.a_sub.pk).update(is_active=False)
 		self.lift(self.a)
 		self.assertState(False, True, True)

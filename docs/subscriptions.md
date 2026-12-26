@@ -98,11 +98,55 @@ code.
 **Behaviour:**
 - If the email already exists, the record is updated with the submitted name and profile.
 - If the subscriber was previously unsubscribed from a list, they are reactivated and consent is refreshed.
+- If all their emails are switched off, or they reported us as spam, other rules apply: see [Signing up after switching off](#signing-up-after-switching-off).
 - A `SubscriberSiteProfile` is created or updated for the site the form was submitted from.
 - On success: redirect to `{origin}/thank-you/`
 - On error: redirect to `{origin}/error/`
 
 The request origin is validated against the `allowed_domains` field on the current site's `CustomSetting`. The site's own `Site.domain` is always accepted; additional domains can be added (comma-separated) in the **Sites → [site] → Custom Setting** inline. If the origin doesn't match, the request is rejected. For standard non-AJAX browser form submissions, any redirect fallback uses the current site's domain. AJAX or JSON-oriented clients may instead receive a `403` JSON response and should not assume the request will be redirected.
+
+#### Signing up after switching off
+
+The form cannot tell the person from someone typing their address, so it never
+undoes these by itself:
+
+| Who signs up | What happens |
+|:--|:--|
+| Someone who opted out of everything | They are emailed a confirmation link. Nothing changes until they use it. |
+| Someone with an open hard bounce, or any other open global suppression | Nothing changes and no email is sent |
+| Someone an admin switched off | The same. Only an admin can turn them back on. |
+| Someone who reported spam | The lists that complaint covers are ignored. Any others follow the rules above. |
+
+The redirect is to `/thank-you/` in every case, so the form does not reveal who
+has opted out. The page should tell visitors to check their inbox. A failed
+confirmation email is logged as an error, without the address.
+
+**The confirmation link** is `/subscriptions/confirm/<token>/`, on the first
+chosen list's site (its `api_domain` when set). `GET` shows the lists and a
+button, so a mail scanner opening the link changes nothing. `POST`:
+
+- turns `Subscribers.active` back on
+- turns on the lists chosen in the form, and turns off any other
+- records the consent IP of whoever confirmed
+
+The token is signed and works for 7 days. The rules above are checked again when
+it is used, so it cannot undo a bounce, complaint or admin action that came after
+it. It also stops working once the person opts out of everything again. Until
+then, using it twice does no harm.
+
+**An address gets at most one confirmation email every 7 days**, the time a link
+works. The count is of `EmailMessage` rows tagged `signup_confirmation` that
+Postmark accepted, so after a failed send the person can try again at once. It
+starts over when they opt out of everything again with the link in an email,
+since that ends the earlier confirmation link; nothing else restarts it. The
+limit is shared by every site on the server. The email contains nothing typed
+into the form.
+
+**Who switched someone off** is decided by `opted_out_by_choice` in
+`subscriptions/utils/suppression.py`. An open global `SuppressionEvent` means it
+was not the person. Unticking "active" on a subscriber's page used to record no
+event, so the change history is checked too. If it names no admin, the person is
+taken to have opted out, and is asked to confirm.
 
 #### Consent IP
 
@@ -455,6 +499,7 @@ That includes hard bounces.
 | Manual unsubscribe, spam complaint or unknown reason | Those on the source's sites | Unchanged |
 | Postmark refuses a send (406) | Those on the sites sharing the credentials used | Unchanged |
 | Admin "Disable all emails" | All | Off |
+| Admin unticks "active" on the subscriber's page | None | Off |
 | Unsubscribe links in emails | What the link names | Off for the "all" link |
 
 ### Idempotency and ordering
@@ -537,8 +582,9 @@ The `Origin` field on an unsuppress is recorded but never decides anything.
 - **Unsubscribing while suppressed** removes those subscriptions from the open
   events, so a later lift leaves them off.
 - **Signing up again** through the form, or an admin turning a subscription back
-  on, also removes it from the open events. The form does not change
-  `Subscribers.active`.
+  on, also removes it from the open events. The form has no effect while a global
+  suppression is open, or on lists a spam complaint covers (see
+  [Signing up after switching off](#signing-up-after-switching-off)).
 - **Turning `active` back on** in the admin (bulk action or subscriber page)
   resolves the person's open admin events, and open 406 events with no source.
   It restores no subscriptions. Events from a tenant stay open.
@@ -578,7 +624,8 @@ retry window.
 
 `send_email` accepts an optional `tag` parameter (Postmark's `Tag` field —
 one per message), passed through as the email type: `weekly_summary`,
-`admin_summary`, `trial_notification`, `announcement`, `author_outreach`.
+`admin_summary`, `trial_notification`, `announcement`, `author_outreach`,
+`signup_confirmation`.
 Not required for suppression (`Recipient` already identifies the
 subscriber) but makes Postmark-side stats and debugging much better. Lists
 are not used as tags — Postmark's tag reporting is designed for a small,
@@ -961,7 +1008,7 @@ Post to `POST /subscriptions/new/` with `Content-Type: application/x-www-form-ur
 - The `list` field must appear **once per list ID** — use `name="list"` repeated, not `name="list[]"`.
 - The form's `Origin` header (set automatically by the browser) must match a domain in the site's `CustomSetting.allowed_domains` (or the site's own domain), otherwise the request is rejected and the redirect falls back to the API domain. Ask your backend team to add your frontend domain to the site's `allowed_domains` in the admin (one site-level setting covers every list on that site).
 - The endpoint redirects on both success and failure (no JSON response). Handle the destination pages:
-  - `/thank-you/` — shown after a successful subscription
+  - `/thank-you/` — shown after a successful subscription. Tell visitors to check their inbox: someone who had opted out of everything has to [confirm by email](#signing-up-after-switching-off)
   - `/error/` — shown when the form is invalid
 
 ### Multi-list, multi-site scenario

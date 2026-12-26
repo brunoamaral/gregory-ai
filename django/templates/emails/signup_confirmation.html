@@ -1,0 +1,14 @@
+<p>Hello,</p>
+
+<p>This address was entered in the sign-up form for {{ site_name }}, to receive:</p>
+<ul>
+{% for name in list_names %}<li>{{ name }}</li>
+{% endfor %}</ul>
+
+<p>You had opted out of all our emails, so we need you to confirm before we write to you again.</p>
+
+<p><a data-pm-no-track href="{{ confirm_url }}">Confirm my subscription</a></p>
+
+<p>The link works for {{ days }} days. If you did not ask for this, ignore this email: you stay opted out.</p>
+
+<p>{{ site_name }}</p>
