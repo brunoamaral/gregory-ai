@@ -100,7 +100,9 @@ class AddTenantTests(TestCase):
 		custom.delete()
 		other = Organization.objects.create(name="Other")
 		team = Team.objects.create(organization=other, name="Other", slug="other")
-		Lists.objects.create(list_name="Other's list", team=team, site=site)
+		# Old data: a list on a site its organisation does not own. save() now
+		# refuses to create one, so insert it directly.
+		Lists.objects.bulk_create([Lists(list_name="Other's list", team=team, site=site)])
 		self._refused("belongs to no organisation")
 
 	def test_site_stored_in_a_form_that_is_never_found_is_refused(self):

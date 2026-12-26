@@ -4,13 +4,20 @@ from django.contrib.sites.admin import SiteAdmin
 from django.contrib.sites.models import Site
 
 from .models import CustomSetting, SiteMcpDocument, SiteMcpPrompt
+from gregory.admin_org_sites import OrganizationSiteFormSet
 from gregory.models import OrganizationSite
 from mcpauth.admin import SiteEditorInline, editor_address_display
 from mcpauth.models import SiteEditor
+from subscriptions.admin_postmark import PostmarkInlineMixin, PostmarkPasswordFormMixin
+from subscriptions.utils.postmark_logins import (
+	site_api_host,
+	site_username,
+	webhook_address_html,
+)
 from gregory.utils.trial_field_normalizers import TrialRecruitmentStatus
 
 
-class CustomSettingAdminForm(forms.ModelForm):
+class CustomSettingAdminForm(PostmarkPasswordFormMixin):
 	"""Render sitemap_trial_statuses as tickboxes.
 
 	The default ArrayField widget is a comma-separated text input, which
@@ -31,7 +38,7 @@ class CustomSettingAdminForm(forms.ModelForm):
 		fields = "__all__"
 
 
-class CustomSettingInline(admin.StackedInline):
+class CustomSettingInline(PostmarkInlineMixin, admin.StackedInline):
 	model = CustomSetting
 	form = CustomSettingAdminForm
 	extra = 1
@@ -59,7 +66,16 @@ class CustomSettingInline(admin.StackedInline):
 		(
 			"Postmark Integration",
 			{
-				"fields": ["postmark_api_token", "postmark_api_url"],
+				"fields": [
+					"postmark_api_token",
+					"postmark_api_url",
+					"postmark_webhook_address",
+					"regenerate_webhook_password",
+				],
+				"description": (
+					"Leave the token blank to send with the organisation's. Paste the "
+					"webhook address into Postmark."
+				),
 			},
 		),
 		(
@@ -146,6 +162,18 @@ class CustomSettingInline(admin.StackedInline):
 	]
 
 
+	@admin.display(description="Webhook address")
+	def postmark_webhook_address(self, obj):
+		if obj is None or obj.pk is None:
+			return "-"
+		password = obj.postmark_webhook_password
+		return webhook_address_html(
+			site_username(obj.site_id),
+			password,
+			site_api_host(obj.site_id) if password else "",
+		)
+
+
 class SiteMcpPromptInline(admin.StackedInline):
 	model = SiteMcpPrompt
 	extra = 0
@@ -176,6 +204,7 @@ class OrganizationSiteInline(admin.TabularInline):
 	"""Allows changing which organisation this site belongs to (superusers only)."""
 
 	model = OrganizationSite
+	formset = OrganizationSiteFormSet
 	extra = 0
 	fields = ("organization", "is_default")
 	verbose_name = "Organisation"

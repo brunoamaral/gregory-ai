@@ -23,7 +23,8 @@ from datetime import timedelta
 from gregory.models import Articles, Subject, Team
 from organizations.models import Organization
 from sitesettings.models import CustomSetting
-from subscriptions.models import Lists, Subscribers
+from subscriptions.models import Subscribers
+from subscriptions.tests.helpers import create_list
 
 
 class TestWeeklySummaryHeaderContextInjection(TestCase):
@@ -46,7 +47,7 @@ class TestWeeklySummaryHeaderContextInjection(TestCase):
 			team=self.team,
 			subject_slug="neurology",
 		)
-		self.digest_list = Lists.objects.create(
+		self.digest_list = create_list(
 			list_name="Neurology Weekly",
 			weekly_digest=True,
 			team=self.team,

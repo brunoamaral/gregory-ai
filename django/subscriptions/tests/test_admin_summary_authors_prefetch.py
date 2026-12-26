@@ -35,7 +35,8 @@ from django.test.utils import CaptureQueriesContext
 from gregory.models import Articles, Authors, Subject, Team
 from organizations.models import Organization
 from sitesettings.models import CustomSetting
-from subscriptions.models import Lists, Subscribers
+from subscriptions.models import Subscribers
+from subscriptions.tests.helpers import create_list
 
 
 class AdminSummaryAuthorsPrefetchTest(TestCase):
@@ -65,7 +66,7 @@ class AdminSummaryAuthorsPrefetchTest(TestCase):
 			},
 		)
 
-		self.admin_list = Lists.objects.create(
+		self.admin_list = create_list(
 			list_name="Admin Prefetch List",
 			admin_summary=True,
 			team=self.team,
@@ -111,7 +112,8 @@ class AdminSummaryAuthorsPrefetchTest(TestCase):
 		authors_queries = [
 			q
 			for q in ctx.captured_queries
-			if "authors" in q["sql"]
+			# The quoted table names, not column names such as has_author_pages.
+			if ('"authors"' in q["sql"] or '"articles_authors"' in q["sql"])
 			and "sentarticlenotification" not in q["sql"].lower()
 		]
 

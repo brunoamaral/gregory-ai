@@ -7,7 +7,7 @@ readonly-field locking, send-validation cross-org check,
 duplicate-action org inheritance, and the save_model fallback.
 """
 
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from django.contrib.admin import site as admin_site
 from django.contrib.auth.models import User, Permission
@@ -19,10 +19,11 @@ from organizations.models import Organization, OrganizationUser
 from gregory.models import Team
 from subscriptions.admin import AnnouncementAdmin
 from subscriptions.forms import AnnouncementAdminForm
-from subscriptions.models import Announcement, Lists
+from subscriptions.models import Announcement
 from subscriptions.utils.announcement_send_validation import (
 	validate_announcement_send_config,
 )
+from subscriptions.tests.helpers import create_list
 
 CHANGELIST_URL = reverse("admin:subscriptions_announcement_changelist")
 
@@ -83,7 +84,7 @@ class TestFormDefaultSingleOrgUser(TestCase):
 	def setUpTestData(cls):
 		cls.org = Organization.objects.create(name="Only Org")
 		team = Team.objects.create(organization=cls.org, name="T", slug="t-single")
-		cls.lst = Lists.objects.create(list_name="L", team=team)
+		cls.lst = create_list(list_name="L", team=team)
 		cls.user = _staff_user_in_org("single_org_user", cls.org)
 
 	def _make_form(self):
@@ -114,8 +115,8 @@ class TestFormDefaultMultiOrgUser(TestCase):
 		team_b = Team.objects.create(
 			organization=cls.org_b, name="TB", slug="tb-multi"
 		)
-		Lists.objects.create(list_name="LA", team=team_a)
-		Lists.objects.create(list_name="LB", team=team_b)
+		create_list(list_name="LA", team=team_a)
+		create_list(list_name="LB", team=team_b)
 
 		cls.user = User.objects.create_user(
 			username="multi_org",
@@ -215,8 +216,8 @@ class TestFormListsScopedToSelectableOrgs(TestCase):
 		team_b = Team.objects.create(
 			organization=cls.org_b, name="SB", slug="sb-scope"
 		)
-		cls.list_a = Lists.objects.create(list_name="List A", team=team_a)
-		cls.list_b = Lists.objects.create(list_name="List B", team=team_b)
+		cls.list_a = create_list(list_name="List A", team=team_a)
+		cls.list_b = create_list(list_name="List B", team=team_b)
 
 		cls.user = User.objects.create_user(
 			username="scope_user",
@@ -235,7 +236,7 @@ class TestFormListsScopedToSelectableOrgs(TestCase):
 	def test_lists_from_all_member_orgs_offered(self):
 		org_c = Organization.objects.create(name="Scope C")
 		team_c = Team.objects.create(organization=org_c, name="SC", slug="sc-scope")
-		list_c = Lists.objects.create(list_name="List C", team=team_c)
+		list_c = create_list(list_name="List C", team=team_c)
 		req = MagicMock()
 		req.user = self.user
 		form = AnnouncementAdminForm(request=req)
@@ -287,8 +288,8 @@ class TestFormRejectsCrossOrgList(TestCase):
 		team_b = Team.objects.create(
 			organization=cls.org_b, name="CB", slug="cb-cross"
 		)
-		cls.list_a = Lists.objects.create(list_name="Good List", team=team_a)
-		cls.list_b = Lists.objects.create(list_name="Bad List", team=team_b)
+		cls.list_a = create_list(list_name="Good List", team=team_a)
+		cls.list_b = create_list(list_name="Bad List", team=team_b)
 
 		cls.superuser = User.objects.create_superuser(
 			username="cross_su", password="pass", email="cross_su@example.com"
@@ -434,8 +435,8 @@ class TestSendValidationBlocksCrossOrgList(TestCase):
 		team_b = Team.objects.create(
 			organization=cls.org_b, name="SVA B", slug="sva-b"
 		)
-		cls.list_a = Lists.objects.create(list_name="SV List A", team=team_a)
-		cls.list_b = Lists.objects.create(list_name="SV List B", team=team_b)
+		cls.list_a = create_list(list_name="SV List A", team=team_a)
+		cls.list_b = create_list(list_name="SV List B", team=team_b)
 
 		cls.ann = Announcement.objects.create(
 			subject="SV Ann",
@@ -444,6 +445,15 @@ class TestSendValidationBlocksCrossOrgList(TestCase):
 		)
 		cls.ann.lists.add(cls.list_a)
 		cls.ann.lists.add(cls.list_b)  # cross-org
+
+	def setUp(self):
+		# The site is a mock, so say it has Postmark credentials.
+		patcher = patch(
+			"subscriptions.utils.announcement_send_validation.get_postmark_credentials",
+			return_value=MagicMock(),
+		)
+		patcher.start()
+		self.addCleanup(patcher.stop)
 
 	def _make_site(self, domain="ex.com"):
 		s = MagicMock()
@@ -498,8 +508,8 @@ class TestDuplicateInheritsSourceOrganization(TestCase):
 		team_b = Team.objects.create(
 			organization=cls.org_b, name="DB", slug="db-dup-org"
 		)
-		cls.list_a = Lists.objects.create(list_name="DupList A", team=team_a)
-		cls.list_b = Lists.objects.create(list_name="DupList B", team=team_b)
+		cls.list_a = create_list(list_name="DupList A", team=team_a)
+		cls.list_b = create_list(list_name="DupList B", team=team_b)
 
 		# Multi-org user (member of both A and B; first org by PK is A).
 		cls.user = User.objects.create_superuser(
@@ -546,7 +556,7 @@ class TestDuplicateActionBlocksSourceUserCannotSee(TestCase):
 		cls.org_a = Organization.objects.create(name="Block A")
 		cls.org_b = Organization.objects.create(name="Block B")
 		team_b = Team.objects.create(organization=cls.org_b, name="BlkB", slug="blk-b")
-		cls.list_b = Lists.objects.create(list_name="BlkList B", team=team_b)
+		cls.list_b = create_list(list_name="BlkList B", team=team_b)
 
 		cls.user_a = _staff_user_in_org("blk_user_a", cls.org_a)
 		cls.source_b = Announcement.objects.create(
@@ -590,7 +600,7 @@ class TestSaveModelFallbackForMissingOrganization(TestCase):
 		team = Team.objects.create(
 			organization=cls.org, name="FB Team", slug="fb-team"
 		)
-		Lists.objects.create(list_name="FB List", team=team)
+		create_list(list_name="FB List", team=team)
 
 		cls.user = _staff_user_in_org("fb_user", cls.org)
 
@@ -629,7 +639,7 @@ class TestFormInitHandlesReadonlyOrgAndLists(TestCase):
 	def setUpTestData(cls):
 		cls.org = Organization.objects.create(name="Readonly Init Org")
 		team = Team.objects.create(organization=cls.org, name="RI", slug="ri-team")
-		cls.lst = Lists.objects.create(list_name="RI List", team=team)
+		cls.lst = create_list(list_name="RI List", team=team)
 		cls.superuser = User.objects.create_superuser(
 			username="ri_su", password="pass", email="ri_su@example.com"
 		)

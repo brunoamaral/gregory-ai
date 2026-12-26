@@ -1,9 +1,11 @@
 import re
+from typing import NamedTuple
 
-from django.conf import settings
-from django.contrib.sites.models import Site
-
-from gregory.models import OrganizationCredentials, OrganizationSite
+from gregory.models import (
+	POSTMARK_DEFAULT_API_URL,
+	OrganizationCredentials,
+	OrganizationSite,
+)
 from sitesettings.models import CustomSetting
 
 _SCHEME_RE = re.compile(r"^https?://", re.IGNORECASE)
@@ -95,69 +97,55 @@ def get_ncbi_credentials(organization):
 	return (None, None, None)
 
 
-def get_postmark_credentials(custom_settings=None, organization=None):
+class PostmarkCredentials(NamedTuple):
+	token: str
+	url: str
+	source: object  # the CustomSetting or OrganizationCredentials it came from
+
+
+def resolve_postmark_credentials(custom_settings, organization_credentials):
 	"""
-	Resolve Postmark credentials using the fallback chain:
-	CustomSetting (site-level) → OrganizationCredentials → Django settings.
-
-	All-or-nothing per level: both token and URL must be set to use that level.
-
-	Returns a tuple (api_token, api_url).
+	The first of the two records that has a token, or None. There is no further
+	fallback: with no token at either level nothing may be sent.
 	"""
-	# Try site-level credentials
-	if custom_settings is not None:
-		if getattr(custom_settings, "postmark_api_token", None) and getattr(
-			custom_settings, "postmark_api_url", None
-		):
-			return (
-				custom_settings.postmark_api_token,
-				custom_settings.postmark_api_url,
-			)
+	for source in (custom_settings, organization_credentials):
+		token = (getattr(source, "postmark_api_token", None) or "").strip()
+		if token:
+			url = (source.postmark_api_url or "").strip() or POSTMARK_DEFAULT_API_URL
+			return PostmarkCredentials(token, url, source)
+	return None
 
-	# Try organization-level credentials
-	if organization is not None:
-		try:
-			org_creds = organization.credentials
-			if org_creds.postmark_api_token and org_creds.postmark_api_url:
-				return (org_creds.postmark_api_token, org_creds.postmark_api_url)
-		except OrganizationCredentials.DoesNotExist:
-			pass
 
-	# Fall back to Django settings
-	return (
-		getattr(settings, "EMAIL_POSTMARK_API_KEY", None),
-		getattr(settings, "EMAIL_POSTMARK_API_URL", None),
+def get_postmark_credentials(site):
+	"""
+	Resolve the Postmark credentials for `site`: the site's own CustomSetting,
+	then the OrganizationCredentials of the organisation that owns the site.
+
+	Returns PostmarkCredentials, or None.
+	"""
+	if site is None:
+		return None
+	custom_settings = CustomSetting.objects.filter(site=site).order_by("pk").first()
+	credentials = resolve_postmark_credentials(custom_settings, None)
+	if credentials:
+		return credentials
+	link = (
+		OrganizationSite.objects.filter(site=site)
+		.select_related("organization__credentials")
+		.first()
+	)
+	if link is None:
+		return None
+	return resolve_postmark_credentials(
+		None, getattr(link.organization, "credentials", None)
 	)
 
 
-def get_site_and_settings(team, list_obj=None):
+def get_site_and_settings(list_obj):
 	"""
-	Resolve the Site and CustomSetting for an email list (or team) using the
-	fallback chain:
-	  1. list_obj.site (explicitly configured on the List; auto-populated on save)
-	  2. Organization's default OrganizationSite (is_default=True)
-	  3. Organization's first OrganizationSite (any)
-	  4. Site.objects.get_current() (global SITE_ID fallback)
+	The Site a list sends from, and that site's CustomSetting.
 
-	Returns a tuple (site, custom_settings).
-	Raises CustomSetting.DoesNotExist if no CustomSetting exists for the resolved site.
+	Raises CustomSetting.DoesNotExist if the site has none.
 	"""
-	site = None
-
-	if list_obj is not None and list_obj.site_id:
-		site = list_obj.site
-	else:
-		org_site = (
-			OrganizationSite.objects.filter(organization=team.organization)
-			.order_by("-is_default", "id")
-			.select_related("site")
-			.first()
-		)
-		if org_site:
-			site = org_site.site
-
-	if site is None:
-		site = Site.objects.get_current()
-
-	custom_settings = CustomSetting.objects.get(site=site)
-	return (site, custom_settings)
+	site = list_obj.site
+	return (site, CustomSetting.objects.get(site=site))

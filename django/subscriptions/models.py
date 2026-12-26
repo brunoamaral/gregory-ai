@@ -124,8 +124,8 @@ class Lists(models.Model):
 		on_delete=models.PROTECT,
 		related_name="lists",
 		null=False,
-		blank=True,
-		help_text="The site this list sends emails from. Determines footer branding, links, and unsubscribe URLs. Auto-populated from the organisation default site if not set.",
+		blank=False,
+		help_text="The site this list sends emails from. Determines footer branding, links, and unsubscribe URLs. Must belong to the organisation of the list's team.",
 	)
 	# Email header customization
 	header_title = models.CharField(
@@ -163,8 +163,26 @@ class Lists(models.Model):
 		verbose_name="UTM campaign slug",
 	)
 
+	def _site_ownership_error(self):
+		"""Why `site` cannot be used by this list's team, or None."""
+		if not self.site_id or not self.team_id:
+			return None
+		from gregory.models import OrganizationSite
+
+		if OrganizationSite.objects.filter(
+			site_id=self.site_id, organization_id=self.team.organization_id
+		).exists():
+			return None
+		return "The site must belong to the organisation of the list's team."
+
+	def clean(self):
+		super().clean()
+		error = self._site_ownership_error()
+		if error:
+			raise ValidationError(error)
+
 	def save(self, *args, **kwargs):
-		if not self.site_id:
+		if not self.site_id and self.team_id:
 			from gregory.models import OrganizationSite
 
 			org_site = (
@@ -173,10 +191,20 @@ class Lists(models.Model):
 				.select_related("site")
 				.first()
 			)
-			if org_site:
-				self.site = org_site.site
-			else:
-				self.site = Site.objects.get_current()
+			if not org_site:
+				raise ValidationError(
+					"A list needs a site, and the organisation of its team has none. "
+					"Add a site to the organisation first."
+				)
+			self.site = org_site.site
+		update_fields = kwargs.get("update_fields")
+		# A save that leaves team and site alone must not fail on old data.
+		if update_fields is None or {"team", "team_id", "site", "site_id"} & set(
+			update_fields
+		):
+			error = self._site_ownership_error()
+			if error:
+				raise ValidationError(error)
 		if not self.utm_campaign_slug:
 			# list_name allows up to 150 chars but utm_campaign_slug is
 			# capped at 100 — truncate so a long name can't raise an

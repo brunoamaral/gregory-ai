@@ -30,7 +30,6 @@ from sitesettings.models import CustomSetting
 from subscriptions.models import (
 	Announcement,
 	AnnouncementRecipient,
-	Lists,
 	ListSubscription,
 	Subscribers,
 )
@@ -38,6 +37,7 @@ from subscriptions.utils.announcement_send import (
 	render_announcement_email,
 	send_announcement,
 )
+from subscriptions.tests.helpers import create_list
 
 SEND_EMAIL_TARGET = "subscriptions.utils.announcement_send.send_email"
 
@@ -65,11 +65,12 @@ class _MultiListAnnouncementBase(TestCase):
 			site=cls.site,
 			title="Unsub CS",
 			api_domain="api.unsub.example.com",
+			postmark_api_token="unsub-token",
 		)
-		cls.list_a = Lists.objects.create(
+		cls.list_a = create_list(
 			list_name="Project News", team=cls.team, site=cls.site
 		)
-		cls.list_b = Lists.objects.create(
+		cls.list_b = create_list(
 			list_name="TEST", team=cls.team, site=cls.site
 		)
 
@@ -181,7 +182,7 @@ class DigestFooterUnchangedTest(TestCase):
 		cls.site = Site.objects.get_or_create(
 			id=32, defaults={"domain": "digest.example.com", "name": "Digest"}
 		)[0]
-		cls.lst = Lists.objects.create(
+		cls.lst = create_list(
 			list_name="Digest List", team=cls.team, site=cls.site
 		)
 		cls.sub = Subscribers.objects.create(

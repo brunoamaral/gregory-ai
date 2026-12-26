@@ -7,7 +7,8 @@ django.setup()
 from django.test import TestCase
 from organizations.models import Organization
 from gregory.models import Team
-from subscriptions.models import Lists, Subscribers
+from subscriptions.models import Subscribers
+from subscriptions.tests.helpers import create_list
 
 
 class SubscribersModelTest(TestCase):
@@ -38,7 +39,7 @@ class ListsModelTest(TestCase):
 		)
 
 	def test_str_representation(self):
-		lst = Lists.objects.create(list_name="Daily", team=self.team)
+		lst = create_list(list_name="Daily", team=self.team)
 		self.assertEqual(str(lst), "Daily (Team: Alpha)")
 
 
@@ -59,7 +60,7 @@ class ListsUtmCampaignSlugTest(TestCase):
 		)
 
 	def _slug_for(self, list_name):
-		lst = Lists.objects.create(list_name=list_name, team=self.team)
+		lst = create_list(list_name=list_name, team=self.team)
 		return lst.utm_campaign_slug
 
 	def test_accents_are_folded_to_ascii(self):
@@ -85,7 +86,7 @@ class ListsUtmCampaignSlugTest(TestCase):
 		self.assertRegex(slug, r"^[a-z0-9_-]+$")
 
 	def test_renaming_list_leaves_slug_unchanged(self):
-		lst = Lists.objects.create(list_name="Original Name", team=self.team)
+		lst = create_list(list_name="Original Name", team=self.team)
 		original_slug = lst.utm_campaign_slug
 		self.assertTrue(original_slug)
 
@@ -96,7 +97,7 @@ class ListsUtmCampaignSlugTest(TestCase):
 		self.assertEqual(lst.utm_campaign_slug, original_slug)
 
 	def test_explicit_slug_is_not_overwritten(self):
-		lst = Lists.objects.create(
+		lst = create_list(
 			list_name="Custom Slug List",
 			team=self.team,
 			utm_campaign_slug="hand-picked-slug",
@@ -110,6 +111,6 @@ class ListsUtmCampaignSlugTest(TestCase):
 		long_name = "Weekly List Name " * 7  # 119 chars, well under 150
 		self.assertGreater(len(long_name), 100)
 		self.assertLessEqual(len(long_name), 150)
-		lst = Lists.objects.create(list_name=long_name, team=self.team)
+		lst = create_list(list_name=long_name, team=self.team)
 		self.assertLessEqual(len(lst.utm_campaign_slug), 100)
 		self.assertRegex(lst.utm_campaign_slug, r"^[a-z0-9_-]+$")

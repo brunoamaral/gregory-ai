@@ -25,7 +25,6 @@ from gregory.models import Team
 from organizations.models import Organization
 from subscriptions.models import (
 	ListSubscription,
-	Lists,
 	SuppressionEvent,
 	Subscribers,
 )
@@ -33,6 +32,7 @@ from subscriptions.utils.postmark_webhook import (
 	REACTIVATION_MAX_AGE,
 	handle_subscription_change,
 )
+from subscriptions.tests.helpers import create_list
 
 WEBHOOK_ENV = {
 	"POSTMARK_WEBHOOK_USERNAME": "webhook-user",
@@ -82,8 +82,8 @@ class SuppressionWebhookProcessingTestCase(TestCase):
 		self.site = Site.objects.get_or_create(
 			id=1, defaults={"domain": "testserver", "name": "Test Site"}
 		)[0]
-		self.list_a = Lists.objects.create(list_name="List A", team=self.team)
-		self.list_b = Lists.objects.create(list_name="List B", team=self.team)
+		self.list_a = create_list(list_name="List A", team=self.team)
+		self.list_b = create_list(list_name="List B", team=self.team)
 
 	def _make_subscriber(self, email, lists=()):
 		subscriber = Subscribers.objects.create(

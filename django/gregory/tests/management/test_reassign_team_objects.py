@@ -31,7 +31,7 @@ from gregory.models import (
 	ArticleSubjectRelevance,
 )
 from gregory.services.team_reassignment import reassign_team
-from subscriptions.models import Lists
+from subscriptions.tests.helpers import create_list
 
 
 # ---------------------------------------------------------------------------
@@ -116,7 +116,7 @@ class ReassignTeamDryRunTest(TestCase):
 		self.category = TeamCategory.objects.create(
 			team=self.team_a, category_name="Cat A"
 		)
-		self.lst = Lists.objects.create(
+		self.lst = create_list(
 			team=self.team_a, list_name="List A", list_email_subject="subj"
 		)
 
@@ -160,7 +160,7 @@ class ReassignTeamBasicMoveTest(TestCase):
 		self.category = TeamCategory.objects.create(
 			team=self.team_a, category_name="Cat A"
 		)
-		self.lst = Lists.objects.create(
+		self.lst = create_list(
 			team=self.team_a, list_name="List A", list_email_subject="subj"
 		)
 		self.article = _make_article(teams=[self.team_a], subjects=[self.subject])

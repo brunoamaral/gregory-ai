@@ -37,6 +37,7 @@ from subscriptions.models import (
 	Subscribers,
 )
 from subscriptions.utils.utm import build_utm_params
+from subscriptions.tests.helpers import create_list
 
 
 def _mock_ok_result():
@@ -53,7 +54,7 @@ class BuildUtmParamsTest(TestCase):
 		)
 
 	def test_uses_list_slug_as_campaign(self):
-		lst = Lists.objects.create(list_name="Weekly Neuro Digest", team=self.team)
+		lst = create_list(list_name="Weekly Neuro Digest", team=self.team)
 		params = build_utm_params("weekly_summary", lst, "article_card")
 		self.assertEqual(params["utm_source"], "weekly_summary")
 		self.assertEqual(params["utm_campaign"], lst.utm_campaign_slug)
@@ -61,7 +62,7 @@ class BuildUtmParamsTest(TestCase):
 		self.assertEqual(params["utm_content"], "article_card")
 
 	def test_falls_back_to_slugified_name_when_slug_blank(self):
-		lst = Lists.objects.create(list_name="Fallback List", team=self.team)
+		lst = create_list(list_name="Fallback List", team=self.team)
 		lst.utm_campaign_slug = ""
 		# Bypass save() so the blank slug survives, simulating a row that
 		# predates the field.
@@ -104,7 +105,7 @@ class SenderUtmSchemeTest(TestCase):
 		)
 
 	def test_weekly_summary_utm_source_and_campaign(self):
-		digest_list = Lists.objects.create(
+		digest_list = create_list(
 			list_name="Sender Weekly List",
 			weekly_digest=True,
 			team=self.team,
@@ -141,7 +142,7 @@ class SenderUtmSchemeTest(TestCase):
 		self.assertIn("utm_content=footer", html)
 
 	def test_admin_summary_utm_source_and_campaign(self):
-		admin_list = Lists.objects.create(
+		admin_list = create_list(
 			list_name="Sender Admin List",
 			admin_summary=True,
 			team=self.team,
@@ -170,7 +171,7 @@ class SenderUtmSchemeTest(TestCase):
 		self.assertIn(f"utm_campaign={admin_list.utm_campaign_slug}", html)
 
 	def test_trial_notification_utm_source_and_campaign(self):
-		lst = Lists.objects.create(
+		lst = create_list(
 			list_name="Sender Trial List",
 			team=self.team,
 			site=self.site,
@@ -208,7 +209,7 @@ class SenderUtmSchemeTest(TestCase):
 	def test_no_subscriber_identifier_in_weekly_summary_href(self):
 		# Regression guard: utm_content used to be subscriber_<id>, the
 		# subscriber's primary key, in every tracked link.
-		digest_list = Lists.objects.create(
+		digest_list = create_list(
 			list_name="No Subscriber Id List",
 			weekly_digest=True,
 			team=self.team,
@@ -262,7 +263,7 @@ class AnnouncementUtmSchemeTest(TestCase):
 				"website_url": "https://announcement-utm.example.com",
 			},
 		)[0]
-		self.lst = Lists.objects.create(
+		self.lst = create_list(
 			list_name="Announcement Utm List", team=self.team, site=self.site
 		)
 		self.subscriber = Subscribers.objects.create(

@@ -13,8 +13,9 @@ from django.test import TestCase
 from gregory.models import Team
 from organizations.models import Organization
 from sitesettings.models import CustomSetting
-from subscriptions.models import Announcement, Lists, Subscribers
+from subscriptions.models import Announcement, Subscribers
 from subscriptions.utils.announcement_send import render_announcement_email
+from subscriptions.tests.helpers import create_list
 
 
 class AnnouncementLegalLinksTest(TestCase):
@@ -33,7 +34,7 @@ class AnnouncementLegalLinksTest(TestCase):
 			privacy_policy_url="https://legal.example.com/privacy",
 			terms_url="https://legal.example.com/terms",
 		)
-		cls.lst = Lists.objects.create(
+		cls.lst = create_list(
 			list_name="Legal List", team=cls.team, site=cls.site
 		)
 		cls.sub = Subscribers.objects.create(

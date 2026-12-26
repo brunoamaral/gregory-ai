@@ -8,8 +8,9 @@ from django.test import TestCase, RequestFactory
 from django.contrib.sites.models import Site
 from organizations.models import Organization
 from gregory.models import Team
-from subscriptions.models import Lists, Subscribers, ListSubscription
+from subscriptions.models import Subscribers, ListSubscription
 from subscriptions.views import unsubscribe_list, unsubscribe_site, unsubscribe_all
+from subscriptions.tests.helpers import create_list
 
 
 class UnsubscribeScopesTest(TestCase):
@@ -37,13 +38,13 @@ class UnsubscribeScopesTest(TestCase):
 			slug="team-other-site",
 		)
 
-		self.list1 = Lists.objects.create(
+		self.list1 = create_list(
 			list_name="List 1", team=self.team_no_site, site=self.site_a
 		)
-		self.list2 = Lists.objects.create(
+		self.list2 = create_list(
 			list_name="List 2", team=self.team_other_site, site=self.site_a
 		)
-		self.list_other_site = Lists.objects.create(
+		self.list_other_site = create_list(
 			list_name="List Other Site", team=self.team_no_site, site=self.site_b
 		)
 

@@ -16,7 +16,6 @@ across multiple partial runs.
 import logging
 
 import requests
-from django.contrib.sites.models import Site
 from django.template.loader import render_to_string
 from django.utils import timezone
 
@@ -144,9 +143,9 @@ def render_announcement_text(announcement, subscriber=None, utm_params=None, sit
 
 def _resolve_site_and_settings(lst):
 	try:
-		return get_site_and_settings(lst.team, list_obj=lst)
+		return get_site_and_settings(lst)
 	except CustomSetting.DoesNotExist:
-		return lst.site or Site.objects.get_current(), None
+		return lst.site, None
 
 
 def send_announcement(announcement):
@@ -194,7 +193,7 @@ def send_announcement(announcement):
 		).values_list("subscriber_id", flat=True)
 	)
 
-	list_credentials = {}  # list_id -> None (invalid) or (api_token, api_url, site, custom_settings)
+	list_credentials = {}  # list_id -> None (invalid) or (credentials, site, custom_settings)
 	skipped = 0
 
 	for subscriber, lst, matched_lists in all_subscribers.values():
@@ -217,11 +216,11 @@ def send_announcement(announcement):
 				)
 				list_credentials[pk] = None
 			else:
-				api_token, api_url = get_postmark_credentials(
-					custom_settings=custom_settings,
-					organization=lst.team.organization,
+				list_credentials[pk] = (
+					get_postmark_credentials(site),
+					site,
+					custom_settings,
 				)
-				list_credentials[pk] = (api_token, api_url, site, custom_settings)
 
 		creds = list_credentials[pk]
 		if creds is None:
@@ -241,7 +240,7 @@ def send_announcement(announcement):
 			)
 			continue
 
-		api_token, api_url, site, custom_settings = creds
+		credentials, site, custom_settings = creds
 
 		# Attributed to the same list as AnnouncementRecipient.list — the
 		# first list a subscriber matched — so utm_campaign lines up with
@@ -287,8 +286,8 @@ def send_announcement(announcement):
 				text=text,
 				site=site,
 				sender_name=sender_name,
-				api_token=api_token,
-				api_url=api_url,
+				api_token=credentials.token,
+				api_url=credentials.url,
 				tag="announcement",
 			)
 		except requests.RequestException as e:

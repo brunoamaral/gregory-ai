@@ -33,7 +33,6 @@ from sitesettings.models import CustomSetting
 from subscriptions.models import (
 	FailedNotification,
 	ListSubscription,
-	Lists,
 	SentTrialNotification,
 	Subscribers,
 )
@@ -42,6 +41,7 @@ from subscriptions.utils.postmark import (
 	classify_postmark_response,
 )
 from subscriptions.utils.suppression import deactivate_subscribers
+from subscriptions.tests.helpers import create_list
 
 
 def _build_response(status_code, body):
@@ -112,7 +112,7 @@ class DeactivateSubscribersTest(TestCase):
 		self.team = Team.objects.create(
 			name="Suppress Team", organization=self.org, slug="suppress-team"
 		)
-		self.lst = Lists.objects.create(list_name="Suppress List", team=self.team)
+		self.lst = create_list(list_name="Suppress List", team=self.team)
 		self.subscriber = Subscribers.objects.create(
 			first_name="Sup",
 			last_name="Tester",
@@ -172,7 +172,7 @@ class BaseSuppressionCommandTestCase(TestCase):
 				"postmark_api_url": "https://api.postmarkapp.com/email",
 			},
 		)[0]
-		self.lst = Lists.objects.create(
+		self.lst = create_list(
 			list_name="Bounce Trial List",
 			team=self.team,
 			clinical_trials_notifications=True,
@@ -262,7 +262,7 @@ class SuppressionWiringTest(BaseSuppressionCommandTestCase):
 			"subscriptions.management.commands.send_admin_summary.send_email",
 			return_value=resp,
 		):
-			admin_list = Lists.objects.create(
+			admin_list = create_list(
 				list_name="Admin Bounce List",
 				team=self.team,
 				admin_summary=True,

@@ -7,7 +7,8 @@ import csv
 from io import StringIO
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.db.models import Count, Q
+from django.contrib.admin.utils import unquote
+from django.db.models import Count, Prefetch, Q
 from django.db.models.functions import TruncDate, TruncWeek, TruncMonth
 from django.utils import timezone
 from django.contrib import messages
@@ -30,7 +31,12 @@ from .models import (
 	AuthorContactOptOut,
 )
 from .forms import ListsAdminForm, AnnouncementAdminForm
-from gregory.models import Team
+from gregory.models import OrganizationSite, Team
+from sitesettings.models import CustomSetting
+from subscriptions.management.commands.utils.get_credentials import (
+	get_postmark_credentials,
+	resolve_postmark_credentials,
+)
 from subscriptions.utils.render_email_body import strip_scheme
 from subscriptions.utils.suppression import deactivate_subscribers
 from subscriptions.utils.author_outreach import eligible_authors
@@ -1128,6 +1134,7 @@ class ListsAdmin(admin.ModelAdmin):
 		"clinical_trials_notifications",
 		"has_latest_research",
 		"subscriber_count",
+		"email_setup",
 	]
 	inlines = [ListSubscriberInline]
 	filter_horizontal = ["subjects", "latest_research_categories"]
@@ -1205,6 +1212,43 @@ class ListsAdmin(admin.ModelAdmin):
 		),
 	]
 
+	@admin.display(description="Email setup")
+	def email_setup(self, obj):
+		# Everything read here is loaded by get_queryset, so no query per row.
+		custom_settings = next(iter(obj.site.customsetting_set.all()), None)
+		link = next(iter(obj.site.organization_sites.all()), None)
+		organization_credentials = (
+			getattr(link.organization, "credentials", None) if link else None
+		)
+		if resolve_postmark_credentials(custom_settings, organization_credentials):
+			return "Ready"
+		if self._sends_email(obj):
+			return format_html('<strong style="color:#ba2121">{}</strong>', "No Postmark token")
+		return "-"
+
+	@staticmethod
+	def _sends_email(obj):
+		return bool(
+			obj.weekly_digest or obj.admin_summary or obj.clinical_trials_notifications
+		)
+
+	def change_view(self, request, object_id, form_url="", extra_context=None):
+		if request.method == "GET":
+			obj = self.get_object(request, unquote(object_id))
+			if (
+				obj is not None
+				and self.has_view_permission(request, obj)
+				and self._sends_email(obj)
+				and not get_postmark_credentials(obj.site)
+			):
+				self.message_user(
+					request,
+					f"No Postmark token is set for {obj.site.domain} or its "
+					"organisation, so this list's emails are not being sent.",
+					level=messages.WARNING,
+				)
+		return super().change_view(request, object_id, form_url, extra_context)
+
 	def has_latest_research(self, obj):
 		return obj.latest_research_categories.exists()
 
@@ -1221,7 +1265,18 @@ class ListsAdmin(admin.ModelAdmin):
 		from django.db.models import Count, Q
 
 		qs = super().get_queryset(request)
-		return qs.annotate(
+		return qs.select_related("site", "team__organization").prefetch_related(
+			Prefetch(
+				"site__customsetting_set",
+				queryset=CustomSetting.objects.order_by("pk"),
+			),
+			Prefetch(
+				"site__organization_sites",
+				queryset=OrganizationSite.objects.select_related(
+					"organization__credentials"
+				),
+			),
+		).annotate(
 			active_subscriber_count=Count(
 				"list_subscriptions",
 				filter=Q(list_subscriptions__is_active=True),
@@ -2292,17 +2347,14 @@ class AnnouncementAdmin(admin.ModelAdmin):
 		site, custom_settings = None, None
 		first_list = announcement.lists.select_related("team", "site").first()
 		if first_list:
-			from django.contrib.sites.models import Site
 			from sitesettings.models import CustomSetting
 
 			try:
-				site, custom_settings = get_site_and_settings(
-					first_list.team, list_obj=first_list
-				)
+				site, custom_settings = get_site_and_settings(first_list)
 			except CustomSetting.DoesNotExist:
-				# No CustomSetting for the resolved site — fall back to the global
-				# current site so branding is still populated.
-				site = first_list.site or Site.objects.get_current()
+				# No CustomSetting for the list's site — the site alone still gives
+				# the preview its domain.
+				site = first_list.site
 				custom_settings = None
 
 		# Mock subscriber so the greeting and footer unsubscribe block render.
@@ -2340,7 +2392,6 @@ class AnnouncementAdmin(admin.ModelAdmin):
 				get_site_and_settings,
 			)
 			from sitesettings.models import CustomSetting
-			from django.contrib.sites.models import Site
 			from subscriptions.utils.announcement_send_validation import (
 				validate_announcement_send_config,
 			)
@@ -2361,12 +2412,10 @@ class AnnouncementAdmin(admin.ModelAdmin):
 				)
 
 			try:
-				site, custom_settings = get_site_and_settings(
-					first_list.team, list_obj=first_list
-				)
+				site, custom_settings = get_site_and_settings(first_list)
 			except CustomSetting.DoesNotExist:
 				# Resolve site without CustomSetting so we can still report it.
-				site = first_list.site or Site.objects.get_current()
+				site = first_list.site
 				custom_settings = None
 
 			# Validate before attempting to send — abort with clear error if broken.
@@ -2386,10 +2435,8 @@ class AnnouncementAdmin(admin.ModelAdmin):
 					)
 				)
 
-			api_token, api_url = get_postmark_credentials(
-				custom_settings=custom_settings,
-				organization=first_list.team.organization,
-			)
+			# Validation above has already refused a site without credentials.
+			credentials = get_postmark_credentials(site)
 
 			html = self._render_announcement_email(
 				announcement, site=site, custom_settings=custom_settings
@@ -2409,8 +2456,8 @@ class AnnouncementAdmin(admin.ModelAdmin):
 					text=text,
 					site=site,
 					sender_name=sender_name,
-					api_token=api_token,
-					api_url=api_url,
+					api_token=credentials.token,
+					api_url=credentials.url,
 				)
 				if response.status_code == 200:
 					messages.success(
@@ -2434,16 +2481,15 @@ class AnnouncementAdmin(admin.ModelAdmin):
 			get_site_and_settings,
 		)
 		from sitesettings.models import CustomSetting
-		from django.contrib.sites.models import Site
 		from bs4 import BeautifulSoup as _BeautifulSoup
 
 		preview_info = None
 		first_list = announcement.lists.select_related("team", "site").first()
 		if first_list:
 			try:
-				_site, _cs = get_site_and_settings(first_list.team, list_obj=first_list)
+				_site, _cs = get_site_and_settings(first_list)
 			except CustomSetting.DoesNotExist:
-				_site = first_list.site or Site.objects.get_current()
+				_site = first_list.site
 				_cs = None
 			# Normalise api_domain: strip any scheme/path so we never build
 			# double-scheme preview URLs like https://https://api.example.com/...
@@ -2535,7 +2581,6 @@ class AnnouncementAdmin(admin.ModelAdmin):
 				get_site_and_settings,
 			)
 			from sitesettings.models import CustomSetting
-			from django.contrib.sites.models import Site
 			from subscriptions.utils.announcement_send_validation import (
 				validate_announcement_send_config,
 			)
@@ -2552,9 +2597,9 @@ class AnnouncementAdmin(admin.ModelAdmin):
 			list_errors: dict[int, list[str]] = {}
 			for _lst in target_lists:
 				try:
-					_site, _cs = get_site_and_settings(_lst.team, list_obj=_lst)
+					_site, _cs = get_site_and_settings(_lst)
 				except CustomSetting.DoesNotExist:
-					_site = _lst.site or Site.objects.get_current()
+					_site = _lst.site
 					_cs = None
 				errs = validate_announcement_send_config(
 					announcement,

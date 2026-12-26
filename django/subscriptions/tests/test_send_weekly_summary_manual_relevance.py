@@ -13,7 +13,8 @@ from django.contrib.sites.models import Site
 from gregory.models import Subject, Articles, Team, ArticleSubjectRelevance
 from organizations.models import Organization
 from sitesettings.models import CustomSetting
-from subscriptions.models import Lists, Subscribers
+from subscriptions.models import Subscribers
+from subscriptions.tests.helpers import create_list
 
 
 class TestManualRelevanceFiltering(TestCase):
@@ -47,7 +48,7 @@ class TestManualRelevanceFiltering(TestCase):
 		)
 
 		# Create digest list covering subjects A and B
-		self.digest_list = Lists.objects.create(
+		self.digest_list = create_list(
 			list_name="Test Digest List",
 			weekly_digest=True,
 			team=self.team,
@@ -295,7 +296,7 @@ class TestManualRelevanceFilteringEdgeCases(TestCase):
 		)
 
 		# Create digest list with only one subject
-		self.digest_list = Lists.objects.create(
+		self.digest_list = create_list(
 			list_name="Single Subject List",
 			weekly_digest=True,
 			team=self.team,

@@ -24,8 +24,9 @@ from gregory.models import (
 )
 from organizations.models import Organization
 from sitesettings.models import CustomSetting
-from subscriptions.models import Lists, ListSubscription, Subscribers
+from subscriptions.models import ListSubscription, Subscribers
 from templates.emails.components.content_organizer import get_optimized_email_context
+from subscriptions.tests.helpers import create_list
 
 
 class TrialNotificationOrgContentMapTest(TestCase):
@@ -120,7 +121,7 @@ class SendTrialsNotificationPassesOrganizationTest(TestCase):
 		self.subject = self.team.subjects.create(
 			subject_name="Cmd Subject", subject_slug="cmd-subject"
 		)
-		self.lst = Lists.objects.create(
+		self.lst = create_list(
 			list_name="Cmd List",
 			team=self.team,
 			site=self.site,

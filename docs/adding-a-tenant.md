@@ -18,9 +18,9 @@
 
 4. **In the admin,** enter the Postmark token and any ORCID keys, then add people, subjects, sources and email lists. The command takes no secrets, so none end up in the shell history.
 
-   Enter the Postmark token before adding email lists. Without it, the tenant's emails go out through the organisation's Postmark account, or this server's own.
+   The token goes on the site, or on the organisation if its sites share one Postmark server. Without it, the site uses the organisation's token; with neither, its emails are not sent.
 
-5. **Point the tenant's Postmark webhook at this server,** as described in [Install](01-install.md). Without it, bounces and opt-outs are lost.
+5. **Point the tenant's Postmark webhook at this server.** Copy the **Webhook address** shown on the site or organisation page into the Postmark server's webhook settings, as described in [Install](01-install.md). Without it, bounces and opt-outs are lost.
 
 6. **For the research assistant,** give the site its starting prompts, using the site number `add_tenant` printed:
 

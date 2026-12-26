@@ -25,7 +25,8 @@ from django.utils import timezone
 from gregory.models import Subject, Team, Trials
 from organizations.models import Organization
 from sitesettings.models import CustomSetting
-from subscriptions.models import Lists, SentTrialNotification, Subscribers
+from subscriptions.models import SentTrialNotification, Subscribers
+from subscriptions.tests.helpers import create_list
 
 
 def _mock_ok_result():
@@ -93,7 +94,7 @@ class WeeklyDigestStalenessTest(TestCase):
 			list_email_subject="Weekly Digest",
 		)
 		defaults.update(kwargs)
-		lst = Lists.objects.create(**defaults)
+		lst = create_list(**defaults)
 		lst.subjects.add(self.subject)
 		self.subscriber.subscriptions.add(lst)
 		return lst

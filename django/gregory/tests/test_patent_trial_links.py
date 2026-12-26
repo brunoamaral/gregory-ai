@@ -27,6 +27,7 @@ from gregory.models import (
 	TrialCategoryAssignment,
 	Trials,
 )
+from subscriptions.tests.helpers import create_list
 
 User = get_user_model()
 D = datetime.date
@@ -427,9 +428,9 @@ class LinkAdminTests(LinkTestCase):
 class AdminSummaryLinksTests(LinkTestCase):
 	def setUp(self):
 		super().setUp()
-		from subscriptions.models import Lists, Subscribers
+		from subscriptions.models import Subscribers
 
-		self.list = Lists.objects.create(
+		self.list = create_list(
 			list_name="Admins", team=self.team, admin_summary=True, lookback_days=7
 		)
 		self.list.subjects.add(self.subject)

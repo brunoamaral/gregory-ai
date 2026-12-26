@@ -40,7 +40,11 @@ from sitesettings.models import CustomSetting
 from subscriptions.management.commands.utils.get_credentials import (
 	build_unsubscribe_base_url,
 )
-from subscriptions.models import Lists, Subscribers, ListSubscription
+from subscriptions.models import Subscribers, ListSubscription
+from subscriptions.management.commands.utils.get_credentials import (
+	PostmarkCredentials,
+)
+from subscriptions.tests.helpers import create_list
 
 
 def _ok_response():
@@ -180,7 +184,7 @@ class TestUnsubscribeBaseUrl(TestCase):
 		self.custom_settings.save()
 
 		# Lists.save() picks up site via get_current() → site id=1.
-		self.digest_list = Lists.objects.create(
+		self.digest_list = create_list(
 			list_name="Unsub Test Digest",
 			weekly_digest=True,
 			team=self.team,
@@ -223,7 +227,9 @@ class TestUnsubscribeBaseUrl(TestCase):
 
 	@patch(
 		"subscriptions.management.commands.send_weekly_summary.get_postmark_credentials",
-		return_value=("test-token", "https://api.postmarkapp.com/email"),
+		return_value=PostmarkCredentials(
+			"test-token", "https://api.postmarkapp.com/email", None
+		),
 	)
 	@patch("subscriptions.management.commands.send_weekly_summary.send_email")
 	def test_api_domain_used_when_set(self, mock_send_email, _mock_creds):
@@ -247,7 +253,9 @@ class TestUnsubscribeBaseUrl(TestCase):
 
 	@patch(
 		"subscriptions.management.commands.send_weekly_summary.get_postmark_credentials",
-		return_value=("test-token", "https://api.postmarkapp.com/email"),
+		return_value=PostmarkCredentials(
+			"test-token", "https://api.postmarkapp.com/email", None
+		),
 	)
 	@patch("subscriptions.management.commands.send_weekly_summary.send_email")
 	def test_api_domain_with_scheme_prefix(self, mock_send_email, _mock_creds):
@@ -271,7 +279,9 @@ class TestUnsubscribeBaseUrl(TestCase):
 
 	@patch(
 		"subscriptions.management.commands.send_weekly_summary.get_postmark_credentials",
-		return_value=("test-token", "https://api.postmarkapp.com/email"),
+		return_value=PostmarkCredentials(
+			"test-token", "https://api.postmarkapp.com/email", None
+		),
 	)
 	@patch("subscriptions.management.commands.send_weekly_summary.send_email")
 	def test_whitespace_only_api_domain_falls_back_to_site_domain(
@@ -292,7 +302,9 @@ class TestUnsubscribeBaseUrl(TestCase):
 
 	@patch(
 		"subscriptions.management.commands.send_weekly_summary.get_postmark_credentials",
-		return_value=("test-token", "https://api.postmarkapp.com/email"),
+		return_value=PostmarkCredentials(
+			"test-token", "https://api.postmarkapp.com/email", None
+		),
 	)
 	@patch("subscriptions.management.commands.send_weekly_summary.send_email")
 	def test_site_domain_used_when_api_domain_empty(self, mock_send_email, _mock_creds):
@@ -311,7 +323,9 @@ class TestUnsubscribeBaseUrl(TestCase):
 
 	@patch(
 		"subscriptions.management.commands.send_weekly_summary.get_postmark_credentials",
-		return_value=("test-token", "https://api.postmarkapp.com/email"),
+		return_value=PostmarkCredentials(
+			"test-token", "https://api.postmarkapp.com/email", None
+		),
 	)
 	@patch("subscriptions.management.commands.send_weekly_summary.send_email")
 	def test_http_scheme_for_localhost(self, mock_send_email, _mock_creds):
@@ -337,7 +351,9 @@ class TestUnsubscribeBaseUrl(TestCase):
 
 	@patch(
 		"subscriptions.management.commands.send_weekly_summary.get_postmark_credentials",
-		return_value=("test-token", "https://api.postmarkapp.com/email"),
+		return_value=PostmarkCredentials(
+			"test-token", "https://api.postmarkapp.com/email", None
+		),
 	)
 	@patch("subscriptions.management.commands.send_weekly_summary.send_email")
 	def test_http_scheme_for_loopback_ip(self, mock_send_email, _mock_creds):

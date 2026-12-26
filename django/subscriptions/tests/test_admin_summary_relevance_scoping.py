@@ -32,7 +32,8 @@ from django.test import TestCase
 from gregory.models import Articles, MLPredictions, Subject, Team
 from organizations.models import Organization
 from sitesettings.models import CustomSetting
-from subscriptions.models import Lists, Subscribers
+from subscriptions.models import Subscribers
+from subscriptions.tests.helpers import create_list
 
 
 def _mock_ok_result():
@@ -118,7 +119,7 @@ class AdminSummaryMlThresholdTestCase(TestCase):
 		"""Regression: a list configured at ml_threshold=0.6 must feature an
 		article scoring 0.7 — the hardcoded 0.8 default would not. Must fail
 		against current code, which never passes confidence_threshold."""
-		admin_list = Lists.objects.create(
+		admin_list = create_list(
 			list_name="Low Threshold Admin List",
 			admin_summary=True,
 			team=self.team,
@@ -151,7 +152,7 @@ class AdminSummaryMlThresholdTestCase(TestCase):
 		prediction. This currently passes because send_admin_summary already
 		prefetches ml_predictions_detail scoped to the list's own subjects;
 		this test guards that scoping against regression."""
-		admin_list = Lists.objects.create(
+		admin_list = create_list(
 			list_name="Scoped Admin List",
 			admin_summary=True,
 			team=self.team,

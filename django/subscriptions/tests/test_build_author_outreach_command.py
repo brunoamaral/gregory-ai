@@ -24,10 +24,10 @@ from sitesettings.models import CustomSetting
 from subscriptions.models import (
 	AuthorOutreach,
 	AuthorOutreachCampaign,
-	Lists,
 	SentArticleNotification,
 	Subscribers,
 )
+from subscriptions.tests.helpers import create_list
 
 
 class BuildAuthorOutreachCommandTests(TestCase):
@@ -43,7 +43,7 @@ class BuildAuthorOutreachCommandTests(TestCase):
 		)
 		site = Site.objects.create(domain=f"{tag}.example.com", name=tag)
 		CustomSetting.objects.create(site=site, title=f"CS {tag}", has_author_pages=True)
-		digest_list = Lists.objects.create(
+		digest_list = create_list(
 			list_name=f"List {tag}",
 			team=team,
 			weekly_digest=True,

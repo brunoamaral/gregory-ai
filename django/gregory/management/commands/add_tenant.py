@@ -286,8 +286,11 @@ class Command(BaseCommand):
 		if api_host and not validate_host(api_host, settings.ALLOWED_HOSTS):
 			out(f"  - Add {api_host} to EXTRA_ALLOWED_HOSTS in .env, then: docker compose up -d gregory")
 		out(f"  - If its website reads the API from the browser, add https://{site.domain} to CORS_ALLOWED_ORIGINS too")
-		out(f"  - Enter the Postmark token before adding email lists: {site_page}")
-		out("  - Point the Postmark webhook at this server")
+		out(
+			f"  - Before adding email lists, enter a Postmark token on the site or its "
+			f"organisation; without one nothing is sent: {site_page}"
+		)
+		out("  - Copy the webhook address shown on that page into Postmark")
 		out(f"  - Enter the ORCID keys, if used: {org_page}")
 		out("  - Add the people, subjects, sources and email lists")
 		out(f"  - For the research assistant: manage.py seed_mcp_prompts --site {site.pk}")

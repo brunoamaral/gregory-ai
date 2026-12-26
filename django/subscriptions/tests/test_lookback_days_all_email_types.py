@@ -34,11 +34,11 @@ from organizations.models import Organization
 from sitesettings.models import CustomSetting
 from subscriptions.management.commands.utils.subscription import get_articles_for_list
 from subscriptions.models import (
-	Lists,
 	SentArticleNotification,
 	SentTrialNotification,
 	Subscribers,
 )
+from subscriptions.tests.helpers import create_list
 
 
 def _mock_ok_result():
@@ -60,7 +60,7 @@ class GetArticlesForListDaysParamTest(TestCase):
 			team=self.team,
 			subject_slug="days-param-subject",
 		)
-		self.lst = Lists.objects.create(list_name="Days Param List", team=self.team)
+		self.lst = create_list(list_name="Days Param List", team=self.team)
 		self.lst.subjects.add(self.subject)
 
 	def _make_article(self, title, days_ago):
@@ -146,7 +146,7 @@ class _BaseLookbackCommandTestCase(TestCase):
 
 class AdminSummaryLookbackContentWindowTest(_BaseLookbackCommandTestCase):
 	def test_article_45_days_old_surfaced_when_lookback_60(self):
-		admin_list = Lists.objects.create(
+		admin_list = create_list(
 			list_name="Admin Lookback 60",
 			admin_summary=True,
 			team=self.team,
@@ -170,7 +170,7 @@ class AdminSummaryLookbackContentWindowTest(_BaseLookbackCommandTestCase):
 		)
 
 	def test_article_45_days_old_not_surfaced_when_lookback_30(self):
-		admin_list = Lists.objects.create(
+		admin_list = create_list(
 			list_name="Admin Lookback 30",
 			admin_summary=True,
 			team=self.team,
@@ -196,7 +196,7 @@ class AdminSummaryLookbackContentWindowTest(_BaseLookbackCommandTestCase):
 		mock_send.assert_not_called()
 
 	def test_trial_45_days_old_surfaced_when_lookback_60(self):
-		admin_list = Lists.objects.create(
+		admin_list = create_list(
 			list_name="Admin Trial Lookback 60",
 			admin_summary=True,
 			team=self.team,
@@ -222,7 +222,7 @@ class AdminSummaryLookbackContentWindowTest(_BaseLookbackCommandTestCase):
 
 class TrialsNotificationLookbackContentWindowTest(_BaseLookbackCommandTestCase):
 	def test_trial_45_days_old_surfaced_when_lookback_60(self):
-		lst = Lists.objects.create(
+		lst = create_list(
 			list_name="Trials Lookback 60",
 			clinical_trials_notifications=True,
 			team=self.team,
@@ -246,7 +246,7 @@ class TrialsNotificationLookbackContentWindowTest(_BaseLookbackCommandTestCase):
 		)
 
 	def test_trial_45_days_old_not_surfaced_when_lookback_30(self):
-		lst = Lists.objects.create(
+		lst = create_list(
 			list_name="Trials Lookback 30",
 			clinical_trials_notifications=True,
 			team=self.team,
@@ -279,7 +279,7 @@ class SentRecordLookbackWindowTest(_BaseLookbackCommandTestCase):
 	by finding 13's fix unless threshold_date is widened the same way)."""
 
 	def test_admin_summary_article_sent_50_days_ago_excluded_from_rendered_html(self):
-		admin_list = Lists.objects.create(
+		admin_list = create_list(
 			list_name="Admin Sent Window 60",
 			admin_summary=True,
 			team=self.team,
@@ -315,7 +315,7 @@ class SentRecordLookbackWindowTest(_BaseLookbackCommandTestCase):
 	def test_trials_notification_trial_sent_50_days_ago_excluded_from_rendered_html(
 		self,
 	):
-		lst = Lists.objects.create(
+		lst = create_list(
 			list_name="Trials Sent Window 60",
 			clinical_trials_notifications=True,
 			team=self.team,

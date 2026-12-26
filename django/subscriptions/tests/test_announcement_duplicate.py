@@ -12,9 +12,9 @@ from gregory.models import Team
 from subscriptions.models import (
 	Announcement,
 	AnnouncementRecipient,
-	Lists,
 	Subscribers,
 )
+from subscriptions.tests.helpers import create_list
 
 CHANGELIST_URL = reverse("admin:subscriptions_announcement_changelist")
 
@@ -42,7 +42,7 @@ class _BaseTest(TestCase):
 		self.team = Team.objects.create(
 			organization=self.org, name="Team A", slug="team-a"
 		)
-		self.lst = Lists.objects.create(list_name="Weekly", team=self.team)
+		self.lst = create_list(list_name="Weekly", team=self.team)
 		self.client = Client()
 		self.client.force_login(self.superuser)
 
@@ -121,7 +121,7 @@ class TestDuplicateHasNoLists(_BaseTest):
 	"""The copy's lists M2M is empty."""
 
 	def test_duplicate_has_no_lists(self):
-		lst2 = Lists.objects.create(list_name="Another List", team=self.team)
+		lst2 = create_list(list_name="Another List", team=self.team)
 		source = self._make_source()
 		source.lists.add(lst2)  # source now has 2 lists
 
@@ -183,14 +183,14 @@ class TestDuplicateOrgScopeEnforcement(TestCase):
 		team_a = Team.objects.create(
 			organization=org_a, name="Team A", slug="team-a-dup"
 		)
-		cls.lst_a = Lists.objects.create(list_name="List A", team=team_a)
+		cls.lst_a = create_list(list_name="List A", team=team_a)
 
 		# Org B — the acting user belongs only to this org
 		cls.org_b = Organization.objects.create(name="Org B")
 		team_b = Team.objects.create(
 			organization=cls.org_b, name="Team B", slug="team-b-dup"
 		)
-		cls.lst_b = Lists.objects.create(list_name="List B", team=team_b)
+		cls.lst_b = create_list(list_name="List B", team=team_b)
 
 		# Non-superuser staff who belongs only to org B
 		cls.user_b = User.objects.create_user(
@@ -258,7 +258,7 @@ class TestDuplicateVisibilityForNonSuperuser(TestCase):
 		team = Team.objects.create(
 			organization=self.org, name="Vis Team", slug="vis-team"
 		)
-		self.lst = Lists.objects.create(list_name="Vis List", team=team)
+		self.lst = create_list(list_name="Vis List", team=team)
 
 		self.staff_user = User.objects.create_user(
 			username="staff_vis",
@@ -394,7 +394,7 @@ class TestDuplicateWithoutAddPermissionIsBlocked(TestCase):
 	def setUp(self):
 		org = Organization.objects.create(name="Perm Org")
 		team = Team.objects.create(organization=org, name="Perm Team", slug="perm-team")
-		self.lst = Lists.objects.create(list_name="Perm List", team=team)
+		self.lst = create_list(list_name="Perm List", team=team)
 
 		self.source = Announcement.objects.create(
 			subject="Locked Source",

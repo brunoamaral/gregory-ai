@@ -46,7 +46,8 @@ from subscriptions.management.commands.utils.subscription import (
 	get_articles_for_list,
 	get_latest_research_by_category,
 )
-from subscriptions.models import Lists, SentArticleNotification, Subscribers
+from subscriptions.models import SentArticleNotification, Subscribers
+from subscriptions.tests.helpers import create_list
 
 
 def _mock_ok_result():
@@ -118,7 +119,7 @@ class _ArticleStalenessBase(TestCase):
 			list_email_subject="Article Staleness Weekly",
 		)
 		defaults.update(kwargs)
-		lst = Lists.objects.create(**defaults)
+		lst = create_list(**defaults)
 		lst.subjects.add(self.subject)
 		self.subscriber.subscriptions.add(lst)
 		return lst

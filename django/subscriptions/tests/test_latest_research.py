@@ -3,11 +3,11 @@ from django.utils import timezone
 from datetime import timedelta
 from gregory.models import Subject, Articles, Team, TeamCategory
 from organizations.models import Organization
-from subscriptions.models import Lists
 from subscriptions.management.commands.utils.subscription import (
 	get_latest_research_by_category,
 )
 from templates.emails.components.content_organizer import EmailContentOrganizer
+from subscriptions.tests.helpers import create_list
 
 
 class TestLatestResearchCategories(TestCase):
@@ -43,14 +43,14 @@ class TestLatestResearchCategories(TestCase):
 		self.category2.subjects.add(self.subject2, self.subject3)
 
 		# Create list with latest research categories
-		self.test_list = Lists.objects.create(
+		self.test_list = create_list(
 			list_name="Test List", weekly_digest=True, team=self.team
 		)
 		self.test_list.subjects.add(self.subject1, self.subject2)
 		self.test_list.latest_research_categories.add(self.category1, self.category2)
 
 		# Create empty list
-		self.empty_list = Lists.objects.create(
+		self.empty_list = create_list(
 			list_name="Empty List", weekly_digest=True, team=self.team
 		)
 

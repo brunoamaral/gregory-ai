@@ -86,12 +86,9 @@ Optional variables: EMAIL_*, ORCID_*
 	configs = {
 		"DB_HOST": "db",
 		"DOMAIN_NAME": os.getenv("DOMAIN_NAME"),
-		"EMAIL_DOMAIN": os.getenv("EMAIL_DOMAIN"),
 		"EMAIL_HOST": os.getenv("EMAIL_HOST"),
 		"EMAIL_HOST_PASSWORD": os.getenv("EMAIL_HOST_PASSWORD"),
 		"EMAIL_HOST_USER": os.getenv("EMAIL_HOST_USER"),
-		"EMAIL_POSTMARK_API_KEY": os.getenv("EMAIL_POSTMARK_API_KEY"),
-		"EMAIL_POSTMARK_API_URL": os.getenv("EMAIL_POSTMARK_API_URL", "https://api.postmarkapp.com/email"),
 		"EMAIL_PORT": 587,
 		"EMAIL_USE_TLS": "true",
 		"FERNET_SECRET_KEY": os.getenv("FERNET_SECRET_KEY") or fernet_key,
@@ -255,10 +252,9 @@ publication sources (journals, news websites, clinical trials, etc.)
 GregoryAI uses Postmark to send transactional emails (newsletters, admin
 digests, clinical trial notifications).
 
-The preferred approach is to configure Postmark credentials per-team in the
-Django admin (Team → postmark_api_token / postmark_api_url). The global
-EMAIL_POSTMARK_API_KEY and EMAIL_POSTMARK_API_URL environment variables in .env are
-used as a fallback when team-level credentials are not set.
+Set the Postmark token in the Django admin, on the site (Sites) or on its
+organisation (Organizations → Credentials). The site's token is used first. With
+neither, no email is sent.
 
 For more information see https://postmarkapp.com/developer
 

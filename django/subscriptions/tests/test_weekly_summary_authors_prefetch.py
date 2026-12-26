@@ -37,6 +37,7 @@ from gregory.models import Articles, Authors, Subject, Team
 from organizations.models import Organization
 from sitesettings.models import CustomSetting
 from subscriptions.models import Lists, Subscribers
+from subscriptions.tests.helpers import create_list
 
 
 class WeeklySummaryAuthorsPrefetchTest(TestCase):
@@ -71,7 +72,7 @@ class WeeklySummaryAuthorsPrefetchTest(TestCase):
 		available articles (> article_limit, so truncation always fires and
 		the vulnerable list-conversion path is always exercised) each
 		carrying one author."""
-		digest_list = Lists.objects.create(
+		digest_list = create_list(
 			list_name=name,
 			weekly_digest=True,
 			team=self.team,

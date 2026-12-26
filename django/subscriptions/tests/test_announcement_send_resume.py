@@ -25,11 +25,11 @@ from subscriptions.admin import AnnouncementAdmin
 from subscriptions.models import (
 	Announcement,
 	AnnouncementRecipient,
-	Lists,
 	ListSubscription,
 	Subscribers,
 )
 from subscriptions.utils.announcement_send import send_announcement
+from subscriptions.tests.helpers import create_list
 
 SEND_EMAIL_TARGET = "subscriptions.utils.announcement_send.send_email"
 
@@ -76,8 +76,9 @@ class _SendAnnouncementBase(TestCase):
 			site=cls.site,
 			title="Resume CS",
 			api_domain="api.resume.example.com",
+			postmark_api_token="resume-token",
 		)
-		cls.lst = Lists.objects.create(
+		cls.lst = create_list(
 			list_name="Resume List", team=cls.team, site=cls.site
 		)
 

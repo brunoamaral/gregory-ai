@@ -29,7 +29,6 @@ from sitesettings.models import CustomSetting
 from subscriptions.management.commands.utils.subscription import get_trials_for_list
 from subscriptions.models import (
 	FailedNotification,
-	Lists,
 	SentArticleNotification,
 	SentTrialNotification,
 	Subscribers,
@@ -39,6 +38,7 @@ from subscriptions.utils.email_limits import (
 	render_within_limit,
 	resolve_limits,
 )
+from subscriptions.tests.helpers import create_list
 
 
 def _mock_ok_result():
@@ -117,7 +117,7 @@ class BaseSubscriptionCommandTestCase(TestCase):
 
 class GetTrialsForListStalenessTest(BaseSubscriptionCommandTestCase):
 	def test_trial_older_than_max_age_excluded(self):
-		lst = Lists.objects.create(
+		lst = create_list(
 			list_name="Staleness List", team=self.team, trial_max_age_days=90
 		)
 		lst.subjects.add(self.subject)
@@ -129,7 +129,7 @@ class GetTrialsForListStalenessTest(BaseSubscriptionCommandTestCase):
 		self.assertNotIn(old_trial, qs)
 
 	def test_trial_included_when_max_age_is_none(self):
-		lst = Lists.objects.create(
+		lst = create_list(
 			list_name="No Age Limit List", team=self.team, trial_max_age_days=None
 		)
 		lst.subjects.add(self.subject)
@@ -141,7 +141,7 @@ class GetTrialsForListStalenessTest(BaseSubscriptionCommandTestCase):
 		self.assertIn(old_trial, qs)
 
 	def test_trial_with_both_dates_null_included(self):
-		lst = Lists.objects.create(
+		lst = create_list(
 			list_name="Null Dates List", team=self.team, trial_max_age_days=90
 		)
 		lst.subjects.add(self.subject)
@@ -153,7 +153,7 @@ class GetTrialsForListStalenessTest(BaseSubscriptionCommandTestCase):
 		self.assertIn(trial, qs)
 
 	def test_published_date_used_when_date_registration_is_null(self):
-		lst = Lists.objects.create(
+		lst = create_list(
 			list_name="Published Date List", team=self.team, trial_max_age_days=90
 		)
 		lst.subjects.add(self.subject)
@@ -178,7 +178,7 @@ class GetTrialsForListStalenessTest(BaseSubscriptionCommandTestCase):
 		bulk-imported with a fresh discovery_date. Without the staleness
 		filter, discovery_date alone would include the entire batch.
 		"""
-		lst = Lists.objects.create(
+		lst = create_list(
 			list_name="Alzheimer Disease", team=self.team, trial_max_age_days=90
 		)
 		lst.subjects.add(self.subject)
@@ -330,7 +330,7 @@ class RenderWithinLimitTest(TestCase):
 class SendTrialsNotificationLimitTest(BaseSubscriptionCommandTestCase):
 	def setUp(self):
 		super().setUp()
-		self.lst = Lists.objects.create(
+		self.lst = create_list(
 			list_name="Trial Notif List",
 			team=self.team,
 			clinical_trials_notifications=True,
@@ -429,7 +429,7 @@ class SendTrialsNotificationLimitTest(BaseSubscriptionCommandTestCase):
 class SendAdminSummaryLimitTest(BaseSubscriptionCommandTestCase):
 	def setUp(self):
 		super().setUp()
-		self.lst = Lists.objects.create(
+		self.lst = create_list(
 			list_name="Admin Summary List",
 			team=self.team,
 			admin_summary=True,
@@ -491,7 +491,7 @@ class SendAdminSummaryLimitTest(BaseSubscriptionCommandTestCase):
 class SendWeeklySummaryTrialLimitTest(BaseSubscriptionCommandTestCase):
 	def setUp(self):
 		super().setUp()
-		self.lst = Lists.objects.create(
+		self.lst = create_list(
 			list_name="Weekly Digest List",
 			team=self.team,
 			weekly_digest=True,
