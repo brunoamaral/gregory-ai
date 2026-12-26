@@ -8,16 +8,14 @@ says which record to check the password against.
 import hmac
 import re
 
-from django.utils.html import format_html
-
 from gregory.models import OrganizationCredentials, OrganizationSite
 from sitesettings.models import CustomSetting
 from subscriptions.utils.render_email_body import strip_scheme
 
 _USERNAME_RE = re.compile(r"(site|org)-([1-9][0-9]{0,17})")
 
-NO_ADDRESS_HOST = (
-	"No address yet: set api_domain on this site, or on the organisation's "
+NO_WEBHOOK_HOST = (
+	"No URL yet: set api_domain on this site, or on the organisation's "
 	"default site."
 )
 
@@ -40,15 +38,20 @@ def _record_for(username):
 	return OrganizationCredentials.objects.filter(organization_id=pk).first()
 
 
-def tenant_login_matches(username, password):
-	"""Whether this username and password belong to a site or organisation."""
+def tenant_login(username, password):
+	"""
+	The CustomSetting or OrganizationCredentials this username and password
+	belong to, or None.
+	"""
 	record = _record_for(username)
 	if record is None:
-		return False
+		return None
 	expected = (record.postmark_webhook_password or "").strip()
 	if not expected:
-		return False
-	return hmac.compare_digest(password.encode("utf-8"), expected.encode("utf-8"))
+		return None
+	if not hmac.compare_digest(password.encode("utf-8"), expected.encode("utf-8")):
+		return None
+	return record
 
 
 def _api_host(site_id):
@@ -78,13 +81,6 @@ def organization_api_host(organization_id):
 	return _default_site_api_host(organization_id)
 
 
-def webhook_address_html(username, password, host):
-	"""The address to paste into Postmark, for an admin page."""
-	if not password:
-		return "-"
-	if not host:
-		return NO_ADDRESS_HOST
+def webhook_url(host):
 	scheme = "http" if host.split(":")[0] in ("localhost", "127.0.0.1") else "https"
-	return format_html(
-		"<code>{}</code>", f"{scheme}://{username}:{password}@{host}/webhooks/"
-	)
+	return f"{scheme}://{host}/webhooks/"

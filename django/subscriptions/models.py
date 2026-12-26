@@ -1,5 +1,5 @@
 import uuid
-from django.db import models
+from django.db import models, transaction
 from django.db.models import UniqueConstraint
 from django.db.models.functions import Lower
 from django.core.exceptions import ValidationError
@@ -380,6 +380,21 @@ class ListSubscription(models.Model):
 		verbose_name = "List Subscription"
 		verbose_name_plural = "List Subscriptions"
 
+	def save(self, *args, **kwargs):
+		if self._state.adding or not self.is_active:
+			return super().save(*args, **kwargs)
+		# Turned back on by hand: lifting an old suppression must leave it alone.
+		from subscriptions.utils.suppression import (
+			forget_subscriptions,
+			lock_subscribers,
+		)
+
+		with transaction.atomic():
+			# Subscriber first, the order a lift takes its locks in.
+			lock_subscribers([self.subscriber_id])
+			super().save(*args, **kwargs)
+			forget_subscriptions(self.subscriber_id, [self.pk])
+
 	def __str__(self):
 		status = "active" if self.is_active else "unsubscribed"
 		return f"{self.subscriber.email} → {self.list.list_name} ({status})"
@@ -507,6 +522,18 @@ class Announcement(models.Model):
 		return f"{self.subject} ({self.get_status_display()})"
 
 
+def forget_source(collector, field, sub_objs, using):
+	"""
+	on_delete for SuppressionEvent's source: keep the event, without the site or
+	organisation. The flag is set first, so that events of two deleted tenants
+	cannot collide on the constraint for events with no source.
+	"""
+	collector.add_field_update(
+		field.model._meta.get_field("source_removed"), True, sub_objs
+	)
+	collector.add_field_update(field, None, sub_objs)
+
+
 class SuppressionEvent(models.Model):
 	"""
 	Audit trail for Postmark's suppress / unsuppress signal, and the local
@@ -515,7 +542,8 @@ class SuppressionEvent(models.Model):
 
 	This is the prerequisite for reactivation: `deactivated_list_subscription_ids`
 	is the exact set of `ListSubscription` rows a suppression turned off, so an
-	unsuppress can restore precisely that set instead of guessing. See
+	unsuppress can restore precisely that set instead of guessing. An event is
+	*open* while it was applied and `resolved_at` is empty. See
 	docs/subscriptions.md#suppression-and-reactivation-webhook for the policy this
 	implements.
 	"""
@@ -603,21 +631,71 @@ class SuppressionEvent(models.Model):
 		default="",
 		help_text="Why this event was recorded but not acted on automatically.",
 	)
+	source_site = models.ForeignKey(
+		Site,
+		on_delete=forget_source,
+		null=True,
+		blank=True,
+		related_name="+",
+		help_text="The site whose Postmark account reported or refused this address.",
+	)
+	source_organization = models.ForeignKey(
+		"organizations.Organization",
+		on_delete=forget_source,
+		null=True,
+		blank=True,
+		related_name="+",
+		help_text="The organisation whose Postmark account reported or refused "
+		"this address.",
+	)
+	source_removed = models.BooleanField(
+		default=False,
+		help_text="The source site or organisation has since been deleted.",
+	)
+	applies_globally = models.BooleanField(
+		default=False,
+		help_text="Covers every list on every site (hard bounces and admin actions).",
+	)
+	switched_off_subscriber = models.BooleanField(
+		default=False,
+		help_text="Lifting this suppression turns the subscriber back on. Not set "
+		"when they had already switched all emails off themselves.",
+	)
+	resolved_at = models.DateTimeField(
+		null=True,
+		blank=True,
+		help_text="When the suppression was lifted. Empty means it is still open.",
+	)
 	created_at = models.DateTimeField(auto_now_add=True)
 
 	class Meta:
+		# One per source: empty foreign keys never count as equal in Postgres.
 		constraints = [
 			models.UniqueConstraint(
+				fields=["record_type", "email", "changed_at", "source_site"],
+				condition=models.Q(source_site__isnull=False),
+				name="uniq_supp_event_site",
+			),
+			models.UniqueConstraint(
+				fields=["record_type", "email", "changed_at", "source_organization"],
+				condition=models.Q(source_organization__isnull=False),
+				name="uniq_supp_event_org",
+			),
+			models.UniqueConstraint(
 				fields=["record_type", "email", "changed_at"],
-				name="unique_suppression_event_record_type_email_changed_at",
-			)
+				condition=models.Q(
+					source_site__isnull=True,
+					source_organization__isnull=True,
+					source_removed=False,
+				),
+				name="uniq_supp_event_no_source",
+			),
 		]
 		indexes = [
 			# postmark_webhook.py looks up the latest event for a recipient via
 			# filter(email=...).order_by("-changed_at") on every incoming event
-			# (ordering check, original-suppression lookup) — the unique
-			# constraint above is keyed on record_type first, so it doesn't
-			# serve an email-only query efficiently as this table grows.
+			# — the unique constraints above are keyed on record_type first, so
+			# they don't serve an email-only query as this table grows.
 			# Name kept under 30 characters: Django enforces that limit on index
 			# names for cross-database portability (models.E034), and the check
 			# only runs when a database is involved — `manage.py check` alone

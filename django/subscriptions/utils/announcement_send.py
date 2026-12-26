@@ -43,7 +43,7 @@ from subscriptions.utils.render_email_body import (
 	render_announcement_text as _render_text_body,
 	sanitize_announcement_html,
 )
-from subscriptions.utils.suppression import deactivate_subscribers
+from subscriptions.utils.suppression import suppress_after_406
 from subscriptions.utils.utm import build_utm_params
 from gregory.templatetags.gregory_tags import with_utm_content as _with_utm_content
 
@@ -301,12 +301,12 @@ def send_announcement(announcement):
 				error_msg = detail
 				logger.error(
 					"Subscriber %s is suppressed at Postmark (announcement %s); "
-					"deactivating globally — no further emails will be sent. %s",
+					"turning off their lists that use the same Postmark account. %s",
 					subscriber.email,
 					announcement.pk,
 					detail,
 				)
-				deactivate_subscribers([subscriber.subscriber_id], reason=detail)
+				suppress_after_406(subscriber.subscriber_id, credentials, detail)
 			else:
 				error_msg = detail
 

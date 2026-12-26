@@ -1,24 +1,123 @@
 """
-Global opt-out helper shared by the admin "Disable all emails" action, the
-send commands' Postmark-suppression handling (see subscriptions.utils.postmark),
-and the Postmark Subscription Change webhook (see
-subscriptions.utils.postmark_webhook).
+Turning email off for a subscriber, and back on.
 
-Every path that deactivates a subscriber funnels through `deactivate_subscribers`
-so they cannot drift, and each call writes a `SuppressionEvent` recording
-exactly which `ListSubscription` rows it turned off. That record is what makes
-`reactivate_subscribers` possible: it restores precisely what a suppression
-changed, not a guess at what the subscriber "probably" still wants.
+Every suppression — the admin "Disable all emails" action, a Postmark
+Subscription Change webhook (see subscriptions.utils.postmark_webhook) and a
+406 on send — goes through `deactivate_subscribers`, which writes a
+`SuppressionEvent` recording exactly which `ListSubscription` rows it turned
+off. That record is what makes `lift_suppressions` possible: it restores what a
+suppression changed, not a guess at what the subscriber "probably" still wants.
+
+A suppression is either global (hard bounces and admin actions) or limited to
+the sites that use the Postmark account it came from, its *source*.
+
+Anything that reads and then changes a subscriber's events locks the
+subscriber's row first, so concurrent requests take turns.
 """
 
 import logging
+from typing import NamedTuple
 
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
-from subscriptions.models import ListSubscription, SuppressionEvent, Subscribers
+from gregory.models import OrganizationSite
+from sitesettings.models import CustomSetting
+from subscriptions.management.commands.utils.get_credentials import (
+	resolve_postmark_credentials,
+)
+from subscriptions.models import (
+	EmailMessage,
+	ListSubscription,
+	Subscribers,
+	SuppressionEvent,
+)
 
 logger = logging.getLogger(__name__)
+
+
+class Source(NamedTuple):
+	"""The Postmark account a suppression came from: a site's or an organisation's."""
+
+	site_id: int | None = None
+	organization_id: int | None = None
+
+	def fields(self):
+		return {
+			"source_site_id": self.site_id,
+			"source_organization_id": self.organization_id,
+		}
+
+
+NO_SOURCE = Source()
+
+
+def source_of(record):
+	"""The Source of a CustomSetting or OrganizationCredentials record."""
+	if isinstance(record, CustomSetting):
+		return Source(site_id=record.site_id)
+	return Source(organization_id=record.organization_id)
+
+
+def _has_own_token(site_id):
+	custom_settings = CustomSetting.objects.filter(site_id=site_id).order_by("pk").first()
+	return resolve_postmark_credentials(custom_settings, None) is not None
+
+
+def source_site_ids(source):
+	"""The sites that send through this source's Postmark account."""
+	if source.site_id:
+		return {source.site_id}
+	if not source.organization_id:
+		return set()
+	sites = OrganizationSite.objects.filter(
+		organization_id=source.organization_id
+	).values_list("site_id", flat=True)
+	return {site_id for site_id in sites if not _has_own_token(site_id)}
+
+
+def event_site_ids(source, message_id=""):
+	"""
+	The sites an event is about: the source's, plus that of the message it names
+	when it belongs to the same organisation (a site that has since moved to its
+	own Postmark account).
+	"""
+	sites = source_site_ids(source)
+	# Postmark sends an all-zero id when there is no message.
+	if source == NO_SOURCE or not (message_id or "").strip("0-"):
+		return sites
+	organization_id = source.organization_id or (
+		OrganizationSite.objects.filter(site_id=source.site_id)
+		.values_list("organization_id", flat=True)
+		.first()
+	)
+	if organization_id is None:
+		return sites
+	message_sites = EmailMessage.objects.filter(
+		message_id=message_id, site__isnull=False
+	).values_list("site_id", flat=True)
+	return sites | set(
+		OrganizationSite.objects.filter(
+			organization_id=organization_id, site_id__in=list(message_sites)
+		).values_list("site_id", flat=True)
+	)
+
+
+def open_events():
+	return SuppressionEvent.objects.filter(
+		action_taken=SuppressionEvent.ACTION_SUPPRESSED, resolved_at__isnull=True
+	)
+
+
+def lock_subscribers(subscriber_ids):
+	"""Lock these rows until the transaction ends. Returns {pk: Subscribers}."""
+	rows = (
+		Subscribers.objects.select_for_update()
+		.filter(pk__in=list(subscriber_ids))
+		.order_by("pk")
+	)
+	return {subscriber.pk: subscriber for subscriber in rows}
 
 
 def deactivate_subscribers(
@@ -32,15 +131,17 @@ def deactivate_subscribers(
 	message_stream="",
 	changed_at=None,
 	raw_payload=None,
+	source=NO_SOURCE,
+	applies_globally=True,
+	site_ids=(),
 ):
 	"""
-	Global opt-out: clear Subscribers.active and deactivate every active
-	ListSubscription for the given subscribers, stamping unsubscribed_at
-	where it is not already set. Writes one SuppressionEvent per subscriber
-	recording the exact ListSubscription IDs it deactivated.
+	Turn email off and write one SuppressionEvent per subscriber recording the
+	exact ListSubscription IDs it deactivated, stamping unsubscribed_at where it
+	is not already set.
 
-	Mirrors the admin "Disable all emails" action (SubscribersAdmin.make_inactive)
-	exactly, so the two paths cannot drift.
+	With `applies_globally`, every list is turned off and so is
+	Subscribers.active. Without it, only the lists on `site_ids`.
 
 	Returns (subscribers_updated, subscriptions_updated, events) — events is a
 	list of the SuppressionEvent rows created, one per subscriber found.
@@ -49,17 +150,29 @@ def deactivate_subscribers(
 	now = timezone.now()
 	event_time = changed_at or now
 
-	subscribers_by_id = Subscribers.objects.in_bulk(subscriber_ids)
-
 	with transaction.atomic():
-		subscribers_updated = Subscribers.objects.filter(pk__in=subscriber_ids).update(
-			active=False
-		)
-		# Opt the selected subscribers out of every list they are still on.
+		subscribers_by_id = lock_subscribers(subscriber_ids)
+
+		subscribers_updated = 0
+		# Whose Subscribers.active a lift of this suppression may turn back on.
+		switched_off = set()
+		if applies_globally:
+			switched_off = {pk for pk, s in subscribers_by_id.items() if s.active}
+			switched_off |= set(
+				open_events()
+				.filter(subscriber_id__in=subscriber_ids, switched_off_subscriber=True)
+				.values_list("subscriber_id", flat=True)
+			)
+			subscribers_updated = Subscribers.objects.filter(
+				pk__in=subscriber_ids
+			).update(active=False)
+
 		# Preserve any existing unsubscribed_at; only stamp the rows that lack one.
 		stale_subs = ListSubscription.objects.filter(
 			subscriber_id__in=subscriber_ids, is_active=True
 		)
+		if not applies_globally:
+			stale_subs = stale_subs.filter(list__site_id__in=list(site_ids))
 		affected_by_subscriber = {}
 		for subscriber_id, list_subscription_id in stale_subs.values_list(
 			"subscriber_id", "pk"
@@ -87,14 +200,17 @@ def deactivate_subscribers(
 					subscriber_id, []
 				),
 				action_taken=SuppressionEvent.ACTION_SUPPRESSED,
+				applies_globally=applies_globally,
+				switched_off_subscriber=subscriber_id in switched_off,
+				**source.fields(),
 			)
 			for subscriber_id, subscriber in subscribers_by_id.items()
 		]
 
 	if reason:
 		logger.warning(
-			"Deactivated %d subscriber(s) / %d subscription(s) (reason: %s)",
-			subscribers_updated,
+			"Suppressed %d subscriber(s) / %d subscription(s) (reason: %s)",
+			len(events),
 			subscriptions_updated,
 			reason,
 		)
@@ -102,28 +218,143 @@ def deactivate_subscribers(
 	return subscribers_updated, subscriptions_updated, events
 
 
-def reactivate_subscribers(original_event):
+def suppress_after_406(subscriber_id, credentials, detail):
 	"""
-	Restore exactly what `original_event` deactivated: the subscriber's
-	`active` flag and the specific ListSubscription rows recorded in
-	`deactivated_list_subscription_ids`. Does not touch any subscription the
-	subscriber opted out of independently — that is the entire point of
-	recording the affected set at suppression time instead of restoring
-	everything.
-
-	Returns (subscribers_updated, subscriptions_updated).
+	Postmark refused to send to this address. The refusal does not say why, so
+	only the lists on sites using the same credentials are turned off.
 	"""
-	subscriber = original_event.subscriber
-	if subscriber is None:
-		return 0, 0
+	source = source_of(credentials.source)
+	deactivate_subscribers(
+		[subscriber_id],
+		reason=detail,
+		record_type=SuppressionEvent.RECORD_TYPE_REACTIVE_SEND_FAILURE,
+		source=source,
+		applies_globally=False,
+		site_ids=source_site_ids(source),
+	)
 
-	with transaction.atomic():
-		subscribers_updated = Subscribers.objects.filter(pk=subscriber.pk).update(
-			active=True
+
+def _holder_rank(event):
+	"""Which covering event to hand a held-back subscription to: one that can be
+	lifted, if there is one."""
+	if event.record_type == SuppressionEvent.RECORD_TYPE_ADMIN_MANUAL:
+		return 2
+	liftable = (
+		event.record_type == SuppressionEvent.RECORD_TYPE_SUBSCRIPTION_CHANGE
+		and event.suppression_reason != "SpamComplaint"
+	)
+	return 0 if liftable else 1
+
+
+def lift_suppressions(subscriber, events):
+	"""
+	Resolve `events`, the open events of one source, and restore the
+	subscriptions they turned off — except those another open event still
+	covers, which move to that event and return when it is lifted.
+
+	The caller holds the lock on `subscriber`.
+	"""
+	others = sorted(
+		open_events()
+		.filter(subscriber=subscriber)
+		.exclude(pk__in=[event.pk for event in events]),
+		key=_holder_rank,
+	)
+	# None stands for every site.
+	coverage = [
+		(
+			other,
+			None
+			if other.applies_globally
+			else event_site_ids(
+				Source(other.source_site_id, other.source_organization_id),
+				other.message_id,
+			),
 		)
-		subscriptions_updated = ListSubscription.objects.filter(
-			pk__in=original_event.deactivated_list_subscription_ids or [],
-			subscriber=subscriber,
-		).update(is_active=True, unsubscribed_at=None)
+		for other in others
+	]
 
-	return subscribers_updated, subscriptions_updated
+	turned_off = {
+		pk
+		for event in events
+		for pk in event.deactivated_list_subscription_ids or []
+	}
+	restore, held = [], {}
+	for pk, site_id in ListSubscription.objects.filter(
+		pk__in=turned_off, subscriber=subscriber
+	).values_list("pk", "list__site_id"):
+		holder = next(
+			(other for other, sites in coverage if sites is None or site_id in sites),
+			None,
+		)
+		if holder is None:
+			restore.append(pk)
+		else:
+			held.setdefault(holder, []).append(pk)
+
+	for holder, pks in held.items():
+		holder.deactivated_list_subscription_ids = sorted(
+			{*(holder.deactivated_list_subscription_ids or []), *pks}
+		)
+		holder.save(update_fields=["deactivated_list_subscription_ids"])
+
+	ListSubscription.objects.filter(pk__in=restore).update(
+		is_active=True, unsubscribed_at=None
+	)
+
+	now = timezone.now()
+	moved = {pk for pks in held.values() for pk in pks}
+	for event in events:
+		event.resolved_at = now
+		event.deactivated_list_subscription_ids = [
+			pk
+			for pk in event.deactivated_list_subscription_ids or []
+			if pk not in moved
+		]
+		event.save(update_fields=["resolved_at", "deactivated_list_subscription_ids"])
+
+	if any(event.switched_off_subscriber for event in events) and not any(
+		other.applies_globally for other in others
+	):
+		Subscribers.objects.filter(pk=subscriber.pk).update(active=True)
+
+
+def forget_subscriptions(subscriber_id, subscription_ids):
+	"""
+	The person has decided about these subscriptions since they were suppressed:
+	no later lift may restore them. Returns how many were being held.
+	"""
+	subscription_ids = set(subscription_ids)
+	forgotten = set()
+	with transaction.atomic():
+		lock_subscribers([subscriber_id])
+		for event in open_events().filter(subscriber_id=subscriber_id):
+			held = event.deactivated_list_subscription_ids or []
+			kept = [pk for pk in held if pk not in subscription_ids]
+			if len(kept) != len(held):
+				forgotten.update(subscription_ids.intersection(held))
+				event.deactivated_list_subscription_ids = kept
+				event.save(update_fields=["deactivated_list_subscription_ids"])
+	return len(forgotten)
+
+
+def keep_switched_off(subscriber_id):
+	"""They have switched all emails off: no later lift may turn them back on."""
+	open_events().filter(subscriber_id=subscriber_id).update(
+		switched_off_subscriber=False
+	)
+
+
+def resolve_after_admin_reenable(subscriber_ids):
+	"""
+	An admin turned these subscribers back on. That overrules admin actions, and
+	send refusals that name no source. Subscriptions are not restored.
+	"""
+	open_events().filter(subscriber_id__in=list(subscriber_ids)).filter(
+		Q(record_type=SuppressionEvent.RECORD_TYPE_ADMIN_MANUAL)
+		| Q(
+			record_type=SuppressionEvent.RECORD_TYPE_REACTIVE_SEND_FAILURE,
+			source_site__isnull=True,
+			source_organization__isnull=True,
+		)
+	).update(resolved_at=timezone.now())

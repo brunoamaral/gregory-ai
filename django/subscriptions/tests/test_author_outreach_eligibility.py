@@ -329,8 +329,8 @@ class AuthorOutreachEligibilityTests(TestCase):
 		self.assertEqual(eligible_authors(w.campaign), [])
 
 	def test_suppression_event_reactivated_does_not_exclude(self):
-		"""Exclusion looks at the *latest* SuppressionEvent, not "any
-		suppression ever" -- an unsuppress after a suppress must un-block."""
+		"""A lifted suppression is resolved, and the latest webhook event of its
+		source is the unsuppress: neither blocks any more."""
 		w = self._new_world("reactivated")
 		author = self._author("reactivated", emails=["reactivated-target@example.com"])
 		article = self._article([w.subject], "reactivated-a", published_date=timezone.now())
@@ -339,12 +339,16 @@ class AuthorOutreachEligibilityTests(TestCase):
 		SuppressionEvent.objects.create(
 			email="reactivated-target@example.com",
 			changed_at=timezone.now() - timedelta(days=2),
+			record_type=SuppressionEvent.RECORD_TYPE_SUBSCRIPTION_CHANGE,
 			suppress_sending=True,
+			resolved_at=timezone.now(),
 		)
 		SuppressionEvent.objects.create(
 			email="reactivated-target@example.com",
 			changed_at=timezone.now(),
+			record_type=SuppressionEvent.RECORD_TYPE_SUBSCRIPTION_CHANGE,
 			suppress_sending=False,
+			action_taken=SuppressionEvent.ACTION_AUTO_RESTORED,
 		)
 
 		result = eligible_authors(w.campaign)

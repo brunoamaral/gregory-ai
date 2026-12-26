@@ -192,6 +192,10 @@ class EmailEventPerRecordTypeTest(TestCase):
 			event.message_id, "883953f4-6105-42a2-a16a-77a8eac79483"
 		)
 
+	def test_a_time_without_a_zone_is_utc(self):
+		event = handle_email_event(_delivery_payload(DeliveredAt="2026-08-01T12:00:00"))
+		self.assertEqual(event.occurred_at.isoformat(), "2026-08-01T12:00:00+00:00")
+
 	def test_bounce_reads_recipient_from_email_field_not_recipient(self):
 		"""
 		Regression guard for the "Email" vs "Recipient" quirk: Bounce (and

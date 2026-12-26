@@ -27,6 +27,7 @@ from subscriptions.models import (
 	AnnouncementRecipient,
 	ListSubscription,
 	Subscribers,
+	SuppressionEvent,
 )
 from subscriptions.utils.announcement_send import send_announcement
 from subscriptions.tests.helpers import create_list
@@ -126,7 +127,7 @@ class DuplicateSendSkipsAlreadySuccessfulTest(_SendAnnouncementBase):
 
 
 class SuppressionHandlingTest(_SendAnnouncementBase):
-	def test_406_deactivates_subscriber_and_records_suppressed(self):
+	def test_406_turns_off_the_tenants_lists_and_records_suppressed(self):
 		sub = self._make_subscriber("carol@example.com")
 		ann = self._make_announcement()
 
@@ -134,7 +135,13 @@ class SuppressionHandlingTest(_SendAnnouncementBase):
 			summary = send_announcement(ann)
 
 		sub.refresh_from_db()
-		self.assertFalse(sub.active)
+		self.assertTrue(sub.active)
+		self.assertFalse(sub.list_subscriptions.filter(is_active=True).exists())
+		event = SuppressionEvent.objects.get(subscriber=sub)
+		self.assertEqual(event.record_type, SuppressionEvent.RECORD_TYPE_REACTIVE_SEND_FAILURE)
+		self.assertEqual(
+			(event.source_site_id, event.source_organization_id), (self.site.pk, None)
+		)
 		recipient = AnnouncementRecipient.objects.get(announcement=ann, subscriber=sub)
 		self.assertFalse(recipient.success)
 		self.assertTrue(recipient.suppressed)

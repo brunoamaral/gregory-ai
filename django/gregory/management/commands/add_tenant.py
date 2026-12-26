@@ -290,7 +290,7 @@ class Command(BaseCommand):
 			f"  - Before adding email lists, enter a Postmark token on the site or its "
 			f"organisation; without one nothing is sent: {site_page}"
 		)
-		out("  - Copy the webhook address shown on that page into Postmark")
+		out("  - Enter the webhook URL, username and password shown on that page in Postmark")
 		out(f"  - Enter the ORCID keys, if used: {org_page}")
 		out("  - Add the people, subjects, sources and email lists")
 		out(f"  - For the research assistant: manage.py seed_mcp_prompts --site {site.pk}")

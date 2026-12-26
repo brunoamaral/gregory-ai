@@ -104,7 +104,7 @@ Set the Postmark server token in the Django admin, in one of these places:
 2. The organization's **Credentials** section, for its sites that have no token.
 
 With no token in either place, nothing is sent. Once a token is saved, the same
-page shows the webhook address to paste into Postmark.
+page shows the webhook URL, username and password to enter in Postmark.
 
 To get a token:
 

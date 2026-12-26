@@ -71,11 +71,10 @@ from django.utils.text import Truncator
 from organizations.models import Organization, OrganizationUser
 from organizations.admin import OrganizationAdmin as BaseOrganizationAdmin
 from gregory.admin_org_sites import OrganizationSiteFormSet
-from subscriptions.admin_postmark import PostmarkInlineMixin, PostmarkPasswordFormMixin
+from subscriptions.admin_postmark import WEBHOOK_FIELDS, PostmarkInlineMixin, PostmarkPasswordFormMixin
 from subscriptions.utils.postmark_logins import (
 	organization_api_host,
 	organization_username,
-	webhook_address_html,
 )
 
 from .models import (
@@ -4973,7 +4972,7 @@ class OrganizationCredentialsInline(PostmarkInlineMixin, admin.StackedInline):
 	fields = (
 		"postmark_api_token",
 		"postmark_api_url",
-		"postmark_webhook_address",
+		*WEBHOOK_FIELDS,
 		"regenerate_webhook_password",
 		"orcid_client_id",
 		"orcid_client_secret",
@@ -4985,17 +4984,11 @@ class OrganizationCredentialsInline(PostmarkInlineMixin, admin.StackedInline):
 	)
 	verbose_name = "Credentials"
 	verbose_name_plural = "Credentials"
+	def webhook_username(self, obj):
+		return organization_username(obj.organization_id)
 
-	@admin.display(description="Webhook address")
-	def postmark_webhook_address(self, obj):
-		if obj is None or obj.pk is None:
-			return "-"
-		password = obj.postmark_webhook_password
-		return webhook_address_html(
-			organization_username(obj.organization_id),
-			password,
-			organization_api_host(obj.organization_id) if password else "",
-		)
+	def webhook_host(self, obj):
+		return organization_api_host(obj.organization_id)
 
 
 class OrganizationApiSettingsInline(admin.StackedInline):

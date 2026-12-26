@@ -11,7 +11,6 @@ implements, and PLAN.md's "Confirmed configuration" / "Reactivation policy —
 decided" sections for why each rule exists.
 """
 
-import base64
 import json
 import os
 from datetime import timedelta
@@ -32,18 +31,12 @@ from subscriptions.utils.postmark_webhook import (
 	REACTIVATION_MAX_AGE,
 	handle_subscription_change,
 )
-from subscriptions.tests.helpers import create_list
-
-WEBHOOK_ENV = {
-	"POSTMARK_WEBHOOK_USERNAME": "webhook-user",
-	"POSTMARK_WEBHOOK_PASSWORD": "webhook-pass",
-}
-
-
-def _basic_auth_header(username, password):
-	token = base64.b64encode(f"{username}:{password}".encode()).decode()
-	return f"Basic {token}"
-
+from subscriptions.tests.helpers import (
+	basic_auth as _basic_auth_header,
+	create_list,
+	organization_credentials,
+	webhook_auth,
+)
 
 def _iso(dt):
 	return dt.isoformat().replace("+00:00", "Z")
@@ -84,6 +77,10 @@ class SuppressionWebhookProcessingTestCase(TestCase):
 		)[0]
 		self.list_a = create_list(list_name="List A", team=self.team)
 		self.list_b = create_list(list_name="List B", team=self.team)
+		self.credentials = organization_credentials(self.org)
+
+	def _handle(self, payload):
+		return handle_subscription_change(payload, self.credentials)
 
 	def _make_subscriber(self, email, lists=()):
 		subscriber = Subscribers.objects.create(
@@ -107,7 +104,7 @@ class SuppressionEventCreationTest(SuppressionWebhookProcessingTestCase):
 		payload = _subscription_change_payload(
 			"bounced@example.com", True, reason="HardBounce", origin="Recipient"
 		)
-		event = handle_subscription_change(payload)
+		event = self._handle(payload)
 
 		subscriber.refresh_from_db()
 		self.assertFalse(subscriber.active)
@@ -122,7 +119,7 @@ class SuppressionEventCreationTest(SuppressionWebhookProcessingTestCase):
 		payload = _subscription_change_payload(
 			"never-seen@example.com", True, reason="HardBounce"
 		)
-		event = handle_subscription_change(payload)
+		event = self._handle(payload)
 
 		self.assertIsNotNone(event)
 		self.assertIsNone(event.subscriber)
@@ -140,7 +137,7 @@ class SuppressionEventCreationTest(SuppressionWebhookProcessingTestCase):
 			reason="HardBounce",
 			message_stream="some-other-stream",
 		)
-		event = handle_subscription_change(payload)
+		event = self._handle(payload)
 
 		subscriber.refresh_from_db()
 		self.assertTrue(subscriber.active)
@@ -157,10 +154,10 @@ class ReplayAndOrderingTest(SuppressionWebhookProcessingTestCase):
 		payload = _subscription_change_payload(
 			"replay@example.com", True, reason="HardBounce", changed_at=changed_at
 		)
-		first = handle_subscription_change(payload)
+		first = self._handle(payload)
 		self.assertIsNotNone(first)
 
-		second = handle_subscription_change(dict(payload))
+		second = self._handle(dict(payload))
 		self.assertIsNone(second)
 
 		subscriber.refresh_from_db()
@@ -179,8 +176,8 @@ class ReplayAndOrderingTest(SuppressionWebhookProcessingTestCase):
 			"zero-two@example.com", True, reason="HardBounce"
 		)
 
-		event_one = handle_subscription_change(payload_one)
-		event_two = handle_subscription_change(payload_two)
+		event_one = self._handle(payload_one)
+		event_two = self._handle(payload_two)
 
 		self.assertIsNotNone(event_one)
 		self.assertIsNotNone(event_two)
@@ -195,7 +192,7 @@ class ReplayAndOrderingTest(SuppressionWebhookProcessingTestCase):
 		newer_payload = _subscription_change_payload(
 			"order@example.com", True, reason="HardBounce", changed_at=now
 		)
-		handle_subscription_change(newer_payload)
+		self._handle(newer_payload)
 
 		older_payload = _subscription_change_payload(
 			"order@example.com",
@@ -203,7 +200,7 @@ class ReplayAndOrderingTest(SuppressionWebhookProcessingTestCase):
 			reason="HardBounce",
 			changed_at=now - timedelta(hours=1),
 		)
-		result = handle_subscription_change(older_payload)
+		result = self._handle(older_payload)
 
 		self.assertIsNone(result)
 		subscriber.refresh_from_db()
@@ -218,7 +215,7 @@ class ReactivationPolicyTest(SuppressionWebhookProcessingTestCase):
 		payload = _subscription_change_payload(
 			email, True, reason=reason, origin="Recipient", changed_at=changed_at
 		)
-		event = handle_subscription_change(payload)
+		event = self._handle(payload)
 		return subscriber, event
 
 	def test_hard_bounce_and_manual_suppression_auto_restore(self):
@@ -242,7 +239,7 @@ class ReactivationPolicyTest(SuppressionWebhookProcessingTestCase):
 				reason=reason,
 				changed_at=suppress_event.changed_at + timedelta(days=1),
 			)
-			event = handle_subscription_change(unsuppress_payload)
+			event = self._handle(unsuppress_payload)
 
 			subscriber.refresh_from_db()
 			sub_a.refresh_from_db()
@@ -266,27 +263,29 @@ class ReactivationPolicyTest(SuppressionWebhookProcessingTestCase):
 			origin="Customer",
 			changed_at=suppress_event.changed_at + timedelta(days=1),
 		)
-		event = handle_subscription_change(unsuppress_payload)
+		event = self._handle(unsuppress_payload)
 
 		subscriber.refresh_from_db()
 		self.assertEqual(event.action_taken, SuppressionEvent.ACTION_RECORD_ONLY)
 		self.assertIn("sticky", event.flag_reason.lower())
-		self.assertFalse(subscriber.active)
+		self.assertTrue(subscriber.active)
+		self.assertFalse(
+			ListSubscription.objects.get(subscriber=subscriber, list=self.list_a).is_active
+		)
 
-	def test_missing_or_unrecognised_reason_on_unsuppress_is_flagged_not_restored(self):
+	def test_unrecognised_reason_on_unsuppress_is_flagged_not_restored(self):
 		subscriber, suppress_event = self._suppress(
 			"unclear@example.com", [self.list_a], reason="HardBounce"
 		)
 
-		for offset, bad_reason in enumerate(("", "SomethingNew"), start=1):
-			unsuppress_payload = _subscription_change_payload(
-				"unclear@example.com",
-				False,
-				reason=bad_reason,
-				changed_at=suppress_event.changed_at + timedelta(days=offset),
-			)
-			event = handle_subscription_change(unsuppress_payload)
-			self.assertEqual(event.action_taken, SuppressionEvent.ACTION_RECORD_ONLY)
+		unsuppress_payload = _subscription_change_payload(
+			"unclear@example.com",
+			False,
+			reason="SomethingNew",
+			changed_at=suppress_event.changed_at + timedelta(days=1),
+		)
+		event = self._handle(unsuppress_payload)
+		self.assertEqual(event.action_taken, SuppressionEvent.ACTION_RECORD_ONLY)
 
 		subscriber.refresh_from_db()
 		self.assertFalse(subscriber.active)
@@ -307,7 +306,7 @@ class ReactivationPolicyTest(SuppressionWebhookProcessingTestCase):
 			reason="HardBounce",
 			changed_at=timezone.now(),
 		)
-		event = handle_subscription_change(unsuppress_payload)
+		event = self._handle(unsuppress_payload)
 
 		subscriber.refresh_from_db()
 		self.assertEqual(event.action_taken, SuppressionEvent.ACTION_RECORD_ONLY)
@@ -324,7 +323,7 @@ class ReactivationPolicyTest(SuppressionWebhookProcessingTestCase):
 		unsuppress_payload = _subscription_change_payload(
 			"orphan@example.com", False, reason="HardBounce"
 		)
-		event = handle_subscription_change(unsuppress_payload)
+		event = self._handle(unsuppress_payload)
 
 		subscriber.refresh_from_db()
 		self.assertEqual(event.action_taken, SuppressionEvent.ACTION_RECORD_ONLY)
@@ -348,7 +347,7 @@ class ReactivationPolicyTest(SuppressionWebhookProcessingTestCase):
 		suppress_payload = _subscription_change_payload(
 			"exact-set@example.com", True, reason="HardBounce"
 		)
-		suppress_event = handle_subscription_change(suppress_payload)
+		suppress_event = self._handle(suppress_payload)
 		sub_a = ListSubscription.objects.get(subscriber=subscriber, list=self.list_a)
 
 		# Only List A was active at suppression time, so only List A should
@@ -361,7 +360,7 @@ class ReactivationPolicyTest(SuppressionWebhookProcessingTestCase):
 			reason="HardBounce",
 			changed_at=suppress_event.changed_at + timedelta(days=1),
 		)
-		handle_subscription_change(unsuppress_payload)
+		self._handle(unsuppress_payload)
 
 		subscriber.refresh_from_db()
 		sub_a.refresh_from_db()
@@ -382,10 +381,7 @@ class PostmarkWebhookViewTest(SuppressionWebhookProcessingTestCase):
 	def _post(self, payload, *, authorized=True):
 		headers = {}
 		if authorized:
-			headers["HTTP_AUTHORIZATION"] = _basic_auth_header(
-				WEBHOOK_ENV["POSTMARK_WEBHOOK_USERNAME"],
-				WEBHOOK_ENV["POSTMARK_WEBHOOK_PASSWORD"],
-			)
+			headers["HTTP_AUTHORIZATION"] = webhook_auth(self.credentials)
 		return self.client.post(
 			self.url,
 			data=json.dumps(payload),
@@ -393,7 +389,6 @@ class PostmarkWebhookViewTest(SuppressionWebhookProcessingTestCase):
 			**headers,
 		)
 
-	@mock.patch.dict(os.environ, WEBHOOK_ENV)
 	def test_unauthenticated_post_is_rejected_with_403(self):
 		payload = _subscription_change_payload(
 			"nope@example.com", True, reason="HardBounce"
@@ -401,7 +396,6 @@ class PostmarkWebhookViewTest(SuppressionWebhookProcessingTestCase):
 		response = self._post(payload, authorized=False)
 		self.assertEqual(response.status_code, 403)
 
-	@mock.patch.dict(os.environ, WEBHOOK_ENV)
 	def test_wrong_credentials_are_rejected_with_403(self):
 		payload = _subscription_change_payload(
 			"nope@example.com", True, reason="HardBounce"
@@ -414,7 +408,6 @@ class PostmarkWebhookViewTest(SuppressionWebhookProcessingTestCase):
 		)
 		self.assertEqual(response.status_code, 403)
 
-	@mock.patch.dict(os.environ, WEBHOOK_ENV)
 	def test_delivery_open_and_bounce_return_200_and_change_no_state(self):
 		subscriber = self._make_subscriber(
 			"passthrough@example.com", lists=[self.list_a]
@@ -434,7 +427,6 @@ class PostmarkWebhookViewTest(SuppressionWebhookProcessingTestCase):
 		self.assertTrue(subscriber.active)
 		self.assertEqual(SuppressionEvent.objects.count(), 0)
 
-	@mock.patch.dict(os.environ, WEBHOOK_ENV)
 	def test_subscription_change_deactivates_via_the_full_http_path(self):
 		subscriber = self._make_subscriber("http-path@example.com", lists=[self.list_a])
 		payload = _subscription_change_payload(
@@ -446,37 +438,33 @@ class PostmarkWebhookViewTest(SuppressionWebhookProcessingTestCase):
 		subscriber.refresh_from_db()
 		self.assertFalse(subscriber.active)
 
-	@mock.patch.dict(os.environ, WEBHOOK_ENV)
 	def test_unrecognised_record_type_returns_200(self):
 		response = self._post({"RecordType": "SomethingPostmarkMightAddLater"})
 		self.assertEqual(response.status_code, 200)
 
-	@mock.patch.dict(os.environ, WEBHOOK_ENV)
-	def test_malformed_json_body_returns_400(self):
+	def test_malformed_json_body_returns_200(self):
 		response = self.client.post(
 			self.url,
 			data="not json",
 			content_type="application/json",
-			HTTP_AUTHORIZATION=_basic_auth_header(
-				WEBHOOK_ENV["POSTMARK_WEBHOOK_USERNAME"],
-				WEBHOOK_ENV["POSTMARK_WEBHOOK_PASSWORD"],
-			),
+			HTTP_AUTHORIZATION=webhook_auth(self.credentials),
 		)
-		self.assertEqual(response.status_code, 400)
+		self.assertEqual(response.status_code, 200)
 
-	def test_missing_webhook_credentials_configuration_rejects_everything(self):
-		# No POSTMARK_WEBHOOK_USERNAME/PASSWORD patched in -- simulates a
-		# deployment that forgot to configure them. Must fail closed.
-		payload = _subscription_change_payload(
-			"nope@example.com", True, reason="HardBounce"
-		)
-		with mock.patch.dict(os.environ, {}, clear=False):
-			os.environ.pop("POSTMARK_WEBHOOK_USERNAME", None)
-			os.environ.pop("POSTMARK_WEBHOOK_PASSWORD", None)
-			response = self._post(payload, authorized=False)
+	def test_the_old_env_login_is_refused(self):
+		env = {
+			"POSTMARK_WEBHOOK_USERNAME": "webhook-user",
+			"POSTMARK_WEBHOOK_PASSWORD": "webhook-pass",
+		}
+		with mock.patch.dict(os.environ, env):
+			response = self.client.post(
+				self.url,
+				data="{}",
+				content_type="application/json",
+				HTTP_AUTHORIZATION=_basic_auth_header("webhook-user", "webhook-pass"),
+			)
 		self.assertEqual(response.status_code, 403)
 
-	@mock.patch.dict(os.environ, WEBHOOK_ENV)
 	def test_get_is_not_allowed(self):
 		response = self.client.get(self.url)
 		self.assertEqual(response.status_code, 405)

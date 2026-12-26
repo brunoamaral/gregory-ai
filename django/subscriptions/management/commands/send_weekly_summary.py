@@ -19,7 +19,6 @@ from subscriptions.models import (
 	SentArticleNotification,
 	SentTrialNotification,
 	FailedNotification,
-	SuppressionEvent,
 )
 from subscriptions.management.commands.utils.subscription import (
 	get_latest_research_by_category,
@@ -32,7 +31,7 @@ from subscriptions.utils.postmark import (
 	POSTMARK_INACTIVE_RECIPIENT,
 	classify_postmark_response,
 )
-from subscriptions.utils.suppression import deactivate_subscribers
+from subscriptions.utils.suppression import suppress_after_406
 from subscriptions.utils.utm import build_utm_params
 from templates.emails.components.content_organizer import get_optimized_email_context
 
@@ -876,15 +875,13 @@ class Command(BaseCommand):
 				elif error_code == POSTMARK_INACTIVE_RECIPIENT:
 					logger.error(
 						"Subscriber %s is suppressed at Postmark (list '%s'); "
-						"deactivating globally — no further emails will be sent. %s",
+						"turning off their lists that use the same Postmark account. %s",
 						subscriber.email,
 						digest_list.list_name,
 						detail,
 					)
-					deactivate_subscribers(
-						[subscriber.subscriber_id],
-						reason=detail,
-						record_type=SuppressionEvent.RECORD_TYPE_REACTIVE_SEND_FAILURE,
+					suppress_after_406(
+						subscriber.subscriber_id, credentials, detail
 					)
 					FailedNotification.objects.create(
 						subscriber=subscriber, list=digest_list, reason=detail

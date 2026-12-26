@@ -8,11 +8,10 @@ from gregory.admin_org_sites import OrganizationSiteFormSet
 from gregory.models import OrganizationSite
 from mcpauth.admin import SiteEditorInline, editor_address_display
 from mcpauth.models import SiteEditor
-from subscriptions.admin_postmark import PostmarkInlineMixin, PostmarkPasswordFormMixin
+from subscriptions.admin_postmark import WEBHOOK_FIELDS, PostmarkInlineMixin, PostmarkPasswordFormMixin
 from subscriptions.utils.postmark_logins import (
 	site_api_host,
 	site_username,
-	webhook_address_html,
 )
 from gregory.utils.trial_field_normalizers import TrialRecruitmentStatus
 
@@ -69,12 +68,12 @@ class CustomSettingInline(PostmarkInlineMixin, admin.StackedInline):
 				"fields": [
 					"postmark_api_token",
 					"postmark_api_url",
-					"postmark_webhook_address",
+					*WEBHOOK_FIELDS,
 					"regenerate_webhook_password",
 				],
 				"description": (
-					"Leave the token blank to send with the organisation's. Paste the "
-					"webhook address into Postmark."
+					"Leave the token blank to send with the organisation's. Enter the "
+					"webhook URL, username and password in Postmark."
 				),
 			},
 		),
@@ -161,17 +160,11 @@ class CustomSettingInline(PostmarkInlineMixin, admin.StackedInline):
 		),
 	]
 
+	def webhook_username(self, obj):
+		return site_username(obj.site_id)
 
-	@admin.display(description="Webhook address")
-	def postmark_webhook_address(self, obj):
-		if obj is None or obj.pk is None:
-			return "-"
-		password = obj.postmark_webhook_password
-		return webhook_address_html(
-			site_username(obj.site_id),
-			password,
-			site_api_host(obj.site_id) if password else "",
-		)
+	def webhook_host(self, obj):
+		return site_api_host(obj.site_id)
 
 
 class SiteMcpPromptInline(admin.StackedInline):

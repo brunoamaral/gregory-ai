@@ -49,26 +49,20 @@ reactively (after a bounced send), never in real time. See
 the full contract.
 
 Once a token is saved, the site or organisation admin page shows a **Webhook
-address**. It has its own username and password, and uses the site's
+URL**, **Webhook username** and **Webhook password**. The URL uses the site's
 `api_domain` (or that of the organisation's default site). In the Postmark
 server's settings, add a webhook on the **broadcast** message stream with that
-address, with **Delivery, Bounce, Open, and Subscription Change** enabled.
-**Generate a new password** replaces it; paste the new address into Postmark
-afterwards.
+URL. Open **Custom headers and basic auth** and enter the username and password
+under **Basic auth credentials**. Enable **Delivery, Bounce, Open, and
+Subscription Change**. **Generate a new password** replaces the password; enter
+the new one in Postmark afterwards.
 
-One login for the whole server still works as well:
-
-```bash
-POSTMARK_WEBHOOK_USERNAME=choose-a-username
-POSTMARK_WEBHOOK_PASSWORD=choose-a-strong-password
-```
-
-```
-https://<POSTMARK_WEBHOOK_USERNAME>:<POSTMARK_WEBHOOK_PASSWORD>@<your-domain>/webhooks/
-```
+Add it to every Postmark server you use. The login also tells Gregory which
+tenant an event is about.
 
 An unauthenticated or wrongly-authenticated request gets a 403 (by design —
-Postmark stops retrying on 403), so check the address was pasted whole.
+Postmark stops retrying on 403), so check that the username and password
+were entered whole.
 
 ### 2. Start the containers
 

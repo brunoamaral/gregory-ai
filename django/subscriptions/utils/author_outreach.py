@@ -57,6 +57,7 @@ from subscriptions.models import (
 	Subscribers,
 	SuppressionEvent,
 )
+from subscriptions.utils.suppression import open_events
 
 # Sort key floor for articles with no published_date, so they rank last
 # within an author's row instead of a None/datetime comparison blowing up.
@@ -331,9 +332,19 @@ def is_contact_blocked(email):
 		return True
 	if Subscribers.objects.filter(email__iexact=email, active=False).exists():
 		return True
-	latest_suppression = (
-		SuppressionEvent.objects.filter(email__iexact=email).order_by("-changed_at").first()
-	)
-	if latest_suppression is not None and latest_suppression.suppress_sending:
+	if open_events().filter(email__iexact=email).exists():
 		return True
-	return False
+	changes = SuppressionEvent.objects.filter(
+		email__iexact=email,
+		record_type=SuppressionEvent.RECORD_TYPE_SUBSCRIPTION_CHANGE,
+	)
+	# A complaint is never lifted.
+	if changes.filter(suppress_sending=True, suppression_reason="SpamComplaint").exists():
+		return True
+	# Most authors are not subscribers, so their suppressions are recorded but
+	# never open. Each source counts on its own: a reactivation at one must not
+	# hide a suppression at another.
+	latest_per_source = changes.order_by(
+		"source_site_id", "source_organization_id", "-changed_at"
+	).distinct("source_site_id", "source_organization_id")
+	return any(event.suppress_sending for event in latest_per_source)

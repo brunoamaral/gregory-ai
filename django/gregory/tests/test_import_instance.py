@@ -411,6 +411,32 @@ class ImportInstanceTest(TestCase):
 		self.assertEqual(event.subscriber.first_name, "only")
 		self.assertEqual(event.deactivated_list_subscription_ids, [subscription.pk])
 
+	def test_a_suppression_events_source_gets_the_new_ids(self):
+		sql(
+			f"UPDATE {SCHEMA}.subscriptions_suppressionevent SET switched_off_subscriber = true,"
+			f" source_site_id = (SELECT id FROM {SCHEMA}.django_site WHERE domain = 'newcomer.example')"
+		)
+		sql(
+			f"INSERT INTO {SCHEMA}.subscriptions_suppressionevent"
+			" SELECT (jsonb_populate_record(x, jsonb_build_object('id', x.id + 1,"
+			f" 'source_site_id', NULL, 'source_organization_id', (SELECT id FROM {SCHEMA}.organizations_organization WHERE name = 'newcomer')))).*"
+			f" FROM {SCHEMA}.subscriptions_suppressionevent x"
+		)
+		self._run("--commit")
+		by_site = SuppressionEvent.objects.get(source_site__isnull=False)
+		by_organization = SuppressionEvent.objects.get(source_organization__isnull=False)
+		self.assertEqual(by_site.source_site.domain, "newcomer.example")
+		self.assertEqual(by_organization.source_organization.name, "newcomer")
+		self.assertTrue(by_site.switched_off_subscriber)
+
+	def test_lifting_a_suppression_from_there_cannot_undo_an_opt_out_here(self):
+		sql(
+			f"UPDATE {SCHEMA}.subscriptions_suppressionevent SET switched_off_subscriber = true,"
+			f" subscriber_id = (SELECT subscriber_id FROM {SCHEMA}.subscribers WHERE first_name = 'offhere')"
+		)
+		self._run("--commit")
+		self.assertFalse(SuppressionEvent.objects.get().switched_off_subscriber)
+
 	def test_encrypted_values_are_emptied_and_reported(self):
 		out = self._run("--commit")
 		self.assertIn("postmark_api_token: 1 encrypted value(s) left empty", out)
@@ -511,7 +537,9 @@ class ImportRulesTest(TestCase):
 				if rule.action == SKIP:
 					continue
 				self.assertIn(table, run.target_columns)
-				if rule.action == LINK:
+				if rule.action == LINK and rule.link_on:
+					self.assertLessEqual(set(rule.link_on), set(run.target_columns[table]))
+				elif rule.action == LINK:
 					self.assertEqual(len([u for u in run.unique.get(table, ()) if len(u) > 1]), 1)
 				self.assertLessEqual(set(rule.columns), set(run.target_columns[table]))
 				self.assertLessEqual(set(rule.drop_unmapped), set(run.fks.get(table, {})))
