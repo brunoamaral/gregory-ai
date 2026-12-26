@@ -140,14 +140,6 @@ POSTGRES_USER=
 SECRET_KEY=''
 # Generate with: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 FERNET_SECRET_KEY=
-
-# --- Email / SMTP ---
-# These variables are only needed if you plan to send notification emails.
-EMAIL_HOST=
-EMAIL_HOST_PASSWORD=
-EMAIL_HOST_USER=
-EMAIL_PORT=587
-EMAIL_USE_TLS=True
 ```
 
 #### 6. Configure Server
@@ -292,9 +284,6 @@ Set the Postmark token in the Django admin, either on the site (**Sites**,
 then **Postmark Integration**) or in the organization's **Credentials** section.
 The site's token is used first, so each site can have its own Postmark server.
 There is no setting for it in `.env`: with no token, nothing is sent.
-
-As an alternative, you can configure Django to use any other SMTP email server
-via the `EMAIL_HOST*` variables.
 
 ### RSS feeds and API
 

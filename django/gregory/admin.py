@@ -68,7 +68,11 @@ from django import forms
 from django.forms.formsets import DELETION_FIELD_NAME
 from django.utils.html import format_html, format_html_join, mark_safe
 from django.utils.text import Truncator
-from organizations.models import Organization, OrganizationUser
+from organizations.models import (
+	Organization,
+	OrganizationInvitation,
+	OrganizationUser,
+)
 from organizations.admin import OrganizationAdmin as BaseOrganizationAdmin
 from gregory.admin_org_sites import OrganizationSiteFormSet
 from subscriptions.admin_postmark import WEBHOOK_FIELDS, PostmarkInlineMixin, PostmarkPasswordFormMixin
@@ -5024,6 +5028,11 @@ class OrganizationTeamInline(admin.TabularInline):
 
 admin.site.unregister(Organization)
 
+# "View on site" would link to django-organizations' own pages, which are not
+# in admin/urls.py.
+for _model in (OrganizationUser, OrganizationInvitation):
+	admin.site.get_model_admin(_model).view_on_site = False
+
 
 @admin.register(Organization)
 class OrganizationAdmin(BaseOrganizationAdmin):
@@ -5031,6 +5040,7 @@ class OrganizationAdmin(BaseOrganizationAdmin):
 
 	list_display = ["name", "slug", "teams_count"]
 	readonly_fields = ("lists_display",)
+	view_on_site = False
 
 	def get_fieldsets(self, request, obj=None):
 		fieldsets = list(super().get_fieldsets(request, obj))
