@@ -25,7 +25,8 @@ from gregory.models import (
 )
 from organizations.models import Organization
 from sitesettings.models import CustomSetting
-from subscriptions.models import Lists, Subscribers
+from subscriptions.models import Subscribers
+from subscriptions.tests.helpers import create_list
 
 
 def _mock_ok_result():
@@ -64,7 +65,7 @@ class AdminSummaryMlDriftTestCase(TestCase):
 			email="ml-drift-admin@example.com",
 			active=True,
 		)
-		self.admin_list = Lists.objects.create(
+		self.admin_list = create_list(
 			list_name="ML Drift Admin List",
 			admin_summary=True,
 			team=self.team,

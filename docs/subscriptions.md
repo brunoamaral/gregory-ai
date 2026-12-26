@@ -417,9 +417,14 @@ HTTP Basic Auth, credentials embedded in the URL Postmark posts to:
 `https://<user>:<pass>@api.brain-regeneration.com/webhooks/`. Postmark does
 **not** support HMAC webhook signatures — despite a TypeScript sample in
 their docs implying otherwise, there is no signature header to verify, so
-none is implemented. Credentials live in `POSTMARK_WEBHOOK_USERNAME` /
-`POSTMARK_WEBHOOK_PASSWORD` (environment only, never in the repo), compared
-with `hmac.compare_digest`. A missing/wrong credential returns **403**, not
+none is implemented. Two kinds of login are accepted, and behave the same:
+
+- a site's or organisation's own (`site-<id>` or `org-<id>`, with a generated
+  password; the admin page shows the whole address)
+- `POSTMARK_WEBHOOK_USERNAME` / `POSTMARK_WEBHOOK_PASSWORD` from the
+  environment, never in the repo
+
+Both are compared with `hmac.compare_digest`. A missing/wrong credential returns **403**, not
 401 — Postmark stops retrying on 403 and keeps retrying everything else, so a
 misconfigured credential fails once and loudly instead of retrying for hours.
 

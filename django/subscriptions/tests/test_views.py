@@ -12,7 +12,7 @@ from django.conf import settings
 from organizations.models import Organization
 from gregory.models import Team
 from sitesettings.models import CustomSetting
-from subscriptions.models import ListSubscription, Lists, Subscribers
+from subscriptions.models import ListSubscription, Subscribers
 from subscriptions.views import (
 	subscribe_view,
 	_origin_matches_allowed,
@@ -21,6 +21,7 @@ from subscriptions.views import (
 	_resolve_site_from_request,
 	_site_allowed_domains,
 )
+from subscriptions.tests.helpers import create_list
 
 
 class SubscribeViewTest(TestCase):
@@ -33,7 +34,7 @@ class SubscribeViewTest(TestCase):
 		Site.objects.update_or_create(
 			id=settings.SITE_ID, defaults={"domain": "example.com", "name": "example"}
 		)
-		self.lst = Lists.objects.create(list_name="Daily", team=self.team)
+		self.lst = create_list(list_name="Daily", team=self.team)
 
 	def test_subscribe_new_user(self):
 		data = {
@@ -211,7 +212,7 @@ class ConsentIPTest(TestCase):
 		Site.objects.update_or_create(
 			id=settings.SITE_ID, defaults={"domain": "example.com", "name": "example"}
 		)
-		self.lst = Lists.objects.create(list_name="Daily", team=self.team)
+		self.lst = create_list(list_name="Daily", team=self.team)
 
 	def _subscribe(self, **headers):
 		data = {
@@ -369,7 +370,7 @@ class OriginValidationTest(TestCase):
 			title="example settings",
 			allowed_domains="partner.org",
 		)
-		self.lst = Lists.objects.create(
+		self.lst = create_list(
 			list_name="Daily",
 			team=self.team,
 		)

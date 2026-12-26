@@ -15,10 +15,10 @@ from subscriptions.admin import AnnouncementAdmin
 from subscriptions.models import (
 	Announcement,
 	AnnouncementRecipient,
-	Lists,
 	Subscribers,
 	ListSubscription,
 )
+from subscriptions.tests.helpers import create_list
 
 
 class AnnouncementStrTest(TestCase):
@@ -43,7 +43,7 @@ class AnnouncementRecipientUniqueTogetherTest(TestCase):
 	def setUpTestData(cls):
 		org = Organization.objects.create(name="Test Org")
 		team = Team.objects.create(organization=org, name="Team A", slug="team-a")
-		cls.lst = Lists.objects.create(list_name="Weekly", team=team)
+		cls.lst = create_list(list_name="Weekly", team=team)
 		cls.ann = Announcement.objects.create(
 			subject="Notice", body="<p>Hi</p>", organization=org
 		)
@@ -89,7 +89,7 @@ class RenderAnnouncementEmailContextTest(TestCase):
 		cls.team = Team.objects.create(
 			organization=org, name="Ctx Team", slug="ctx-team"
 		)
-		cls.lst = Lists.objects.create(list_name="Digest", team=cls.team)
+		cls.lst = create_list(list_name="Digest", team=cls.team)
 		cls.ann = Announcement.objects.create(
 			subject="Test Email",
 			body="<p>Hello</p>",
@@ -166,7 +166,7 @@ class SendViewRedirectTest(TestCase):
 		cls.team = Team.objects.create(
 			organization=cls.org, name="Send Team", slug="send-team"
 		)
-		cls.lst = Lists.objects.create(list_name="News", team=cls.team)
+		cls.lst = create_list(list_name="News", team=cls.team)
 
 	def setUp(self):
 		self.client = Client()
@@ -231,9 +231,13 @@ class SendViewQueuesRatherThanSendsTest(TestCase):
 		cls.norm_site.save()
 		CustomSetting.objects.get_or_create(
 			site=cls.norm_site,
-			defaults={"title": "Norm CS", "api_domain": "api.norm.example.com"},
+			defaults={
+				"title": "Norm CS",
+				"api_domain": "api.norm.example.com",
+				"postmark_api_token": "norm-token",
+			},
 		)
-		cls.lst = Lists.objects.create(
+		cls.lst = create_list(
 			list_name="Norm List", team=cls.team, site=cls.norm_site
 		)
 		cls.sub = Subscribers.objects.create(
@@ -299,9 +303,13 @@ class SendAnnouncementSubjectNormalisationTest(TestCase):
 		cls.norm_site.save()
 		CustomSetting.objects.get_or_create(
 			site=cls.norm_site,
-			defaults={"title": "Norm CS 2", "api_domain": "api.norm2.example.com"},
+			defaults={
+				"title": "Norm CS 2",
+				"api_domain": "api.norm2.example.com",
+				"postmark_api_token": "norm2-token",
+			},
 		)
-		cls.lst = Lists.objects.create(
+		cls.lst = create_list(
 			list_name="Norm List 2", team=cls.team, site=cls.norm_site
 		)
 		cls.sub = Subscribers.objects.create(
@@ -355,7 +363,7 @@ class RenderAnnouncementTaglineAndPreheaderTest(TestCase):
 	def setUpTestData(cls):
 		org = Organization.objects.create(name="Tag Org")
 		team = Team.objects.create(organization=org, name="Tag Team", slug="tag-team")
-		cls.lst = Lists.objects.create(list_name="Tag List", team=team)
+		cls.lst = create_list(list_name="Tag List", team=team)
 
 	def setUp(self):
 		# AnnouncementAdmin isn't deep-copyable (holds a reference to the
@@ -443,9 +451,10 @@ class _SendValidationBase(TestCase):
 			site=cls.site,
 			title="Val CS",
 			api_domain="api.val.example.com",
+			postmark_api_token="val-token",
 		)
 
-		cls.lst = Lists.objects.create(
+		cls.lst = create_list(
 			list_name="Val List", team=cls.team, site=cls.site
 		)
 
@@ -560,7 +569,7 @@ class SendLiveValidationTests(_SendValidationBase):
 		)[0]
 		site2.domain = "broken.example.com"
 		site2.save()
-		lst2 = Lists.objects.create(list_name="Broken List", team=self.team, site=site2)
+		lst2 = create_list(list_name="Broken List", team=self.team, site=site2)
 
 		# First list also gets broken by blanking api_domain
 		self.cs.api_domain = ""

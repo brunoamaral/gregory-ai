@@ -1,11 +1,14 @@
 import datetime
 import re
+import secrets
 
 from cryptography.fernet import Fernet
 from django_countries.fields import CountryField
+from django.apps import apps
 from django.conf import settings
 from django.contrib.postgres.fields import ArrayField
 from django.contrib.postgres.indexes import GinIndex, OpClass
+from django.core.exceptions import ValidationError
 from django.db import IntegrityError, models, transaction
 from django.db.models import GeneratedField, Max, OuterRef, Q, Subquery
 from django.db.models.fields.json import KeyTextTransform
@@ -2579,6 +2582,105 @@ class EncryptedTextField(models.TextField):
 		return base64.b64encode(fernet.encrypt(value.encode())).decode()
 
 
+POSTMARK_DEFAULT_API_URL = "https://api.postmarkapp.com/email"
+
+
+class PostmarkCredentialsMixin(models.Model):
+	"""
+	The Postmark fields a site and an organisation hold in common.
+
+	One Postmark server belongs to one record. A site that shares its
+	organisation's server leaves its own token blank.
+	"""
+
+	postmark_api_token = EncryptedTextField(
+		blank=True,
+		null=True,
+		help_text=(
+			"Postmark server API token. A site's own token is used first, then "
+			"its organisation's. With neither, no email is sent."
+		),
+	)
+	postmark_api_url = models.URLField(
+		max_length=200,
+		blank=True,
+		null=True,
+		default=POSTMARK_DEFAULT_API_URL,
+		help_text="Postmark API URL. Leave blank for Postmark's standard address.",
+	)
+	postmark_webhook_password = EncryptedTextField(
+		blank=True,
+		null=True,
+		editable=False,
+		help_text="Password Postmark sends with this record's webhooks.",
+	)
+
+	class Meta:
+		abstract = True
+
+	@staticmethod
+	def generate_webhook_password():
+		return secrets.token_urlsafe(32)
+
+	def clean(self):
+		super().clean()
+		self._refuse_duplicate_postmark_token()
+
+	def save(self, *args, **kwargs):
+		update_fields = kwargs.get("update_fields")
+		# A save limited to other columns neither needs a password nor could
+		# store one.
+		touches_postmark = update_fields is None or bool(
+			{"postmark_api_token", "postmark_webhook_password"} & set(update_fields)
+		)
+		if (
+			touches_postmark
+			and (self.postmark_api_token or "").strip()
+			and not (self.postmark_webhook_password or "").strip()
+		):
+			self.postmark_webhook_password = self.generate_webhook_password()
+			if update_fields is not None:
+				kwargs["update_fields"] = set(update_fields) | {
+					"postmark_webhook_password"
+				}
+		super().save(*args, **kwargs)
+
+	def _refuse_duplicate_postmark_token(self):
+		token = (self.postmark_api_token or "").strip()
+		if not token:
+			return
+		model = type(self)
+		if self.pk is not None:
+			stored = (
+				model._default_manager.filter(pk=self.pk)
+				.values_list("postmark_api_token", flat=True)
+				.first()
+			)
+			# Only a new or changed token is checked, so that duplicates which
+			# already exist do not block unrelated edits.
+			if (stored or "").strip() == token:
+				return
+
+		# Encryption is not deterministic, so the database cannot compare
+		# tokens: decrypt and compare here.
+		for label in ("sitesettings.CustomSetting", "gregory.OrganizationCredentials"):
+			other_model = apps.get_model(label)
+			others = other_model._default_manager.all()
+			if other_model is model and self.pk is not None:
+				others = others.exclude(pk=self.pk)
+			for other in others.values_list("postmark_api_token", flat=True):
+				if (other or "").strip() == token:
+					raise ValidationError(
+						{
+							"postmark_api_token": (
+								"This Postmark token is already in use. Each Postmark "
+								"server can be entered only once. A site that shares "
+								"its organisation's server leaves this field blank."
+							)
+						}
+					)
+
+
 class ActiveTeamManager(models.Manager):
 	"""Default manager: returns only active (non-soft-deleted) teams."""
 
@@ -2642,6 +2744,46 @@ class Team(RecordDatesMixin, models.Model):
 			label = f"[Inactive] {label}"
 		return label
 
+	def refuse_if_leaving_the_sites_its_lists_use(self):
+		"""
+		A list must send from a site of its team's organisation, so a team
+		cannot move to one that does not own the sites its lists use.
+		"""
+		if self.pk is None:
+			return
+		# all_objects: soft-deleted teams keep their lists.
+		stored = (
+			Team.all_objects.filter(pk=self.pk)
+			.values_list("organization_id", flat=True)
+			.first()
+		)
+		if stored is None or stored == self.organization_id:
+			return
+		names = list(
+			apps.get_model("subscriptions", "Lists")
+			._default_manager.filter(team_id=self.pk)
+			.exclude(site__organization_sites__organization_id=self.organization_id)
+			.order_by("list_name")
+			.values_list("list_name", flat=True)
+		)
+		if names:
+			raise ValidationError(
+				"This team cannot move to that organisation: it does not own the "
+				f"site used by these email lists: {', '.join(names)}."
+			)
+
+	def clean(self):
+		super().clean()
+		self.refuse_if_leaving_the_sites_its_lists_use()
+
+	def save(self, *args, **kwargs):
+		update_fields = kwargs.get("update_fields")
+		if update_fields is None or {"organization", "organization_id"} & set(
+			update_fields
+		):
+			self.refuse_if_leaving_the_sites_its_lists_use()
+		super().save(*args, **kwargs)
+
 	def delete(self, using=None, keep_parents=False):
 		"""Soft-delete: mark as inactive instead of removing from the database."""
 		self.is_active = False
@@ -2652,7 +2794,7 @@ class Team(RecordDatesMixin, models.Model):
 		super().delete(using=using, keep_parents=keep_parents)
 
 
-class OrganizationCredentials(models.Model):
+class OrganizationCredentials(PostmarkCredentialsMixin, models.Model):
 	organization = models.OneToOneField(
 		Organization,
 		on_delete=models.CASCADE,
@@ -2689,16 +2831,6 @@ class OrganizationCredentials(models.Model):
 		max_length=50,
 		default="gregory-ai",
 		help_text="Tool name sent to NCBI. NCBI says it names the software; leave the default unless NCBI asks otherwise.",
-	)
-	postmark_api_token = EncryptedTextField(
-		blank=True, null=True, help_text="Postmark API Token for this organization."
-	)
-	postmark_api_url = models.URLField(
-		max_length=200,
-		blank=True,
-		null=True,
-		default="https://api.postmarkapp.com/email",
-		help_text="Postmark API URL for this organization.",
 	)
 	created_at = models.DateTimeField(auto_now_add=True)
 	updated_at = models.DateTimeField(auto_now=True)
@@ -2752,6 +2884,64 @@ class OrganizationSite(models.Model):
 				name="unique_site_organization",
 			),
 		]
+
+	# A list must send from a site of its own organisation, so a link that
+	# lists rely on cannot be removed or changed.
+	def _stored_ids(self):
+		"""(organization_id, site_id) as currently saved, or None."""
+		if self.pk is None:
+			return None
+		return (
+			type(self)
+			._default_manager.filter(pk=self.pk)
+			.values_list("organization_id", "site_id")
+			.first()
+		)
+
+	def refuse_if_moving_a_site_in_use(self):
+		stored = self._stored_ids()
+		if stored is not None and stored != (self.organization_id, self.site_id):
+			self.refuse_if_site_in_use()
+
+	def refuse_if_site_in_use(self):
+		stored = self._stored_ids()
+		if stored is None:
+			return
+		organization_id, site_id = stored
+		names = list(
+			apps.get_model("subscriptions", "Lists")
+			._default_manager.filter(
+				site_id=site_id, team__organization_id=organization_id
+			)
+			.order_by("list_name")
+			.values_list("list_name", flat=True)
+		)
+		if names:
+			raise ValidationError(
+				"This site cannot be removed from the organisation or moved while "
+				f"its email lists use it: {', '.join(names)}."
+			)
+
+	def clean(self):
+		super().clean()
+		self.refuse_if_moving_a_site_in_use()
+
+	# Model-level guards. Deleting a whole organisation cascades without calling
+	# delete(), which is wanted: its lists go with it.
+	def save(self, *args, **kwargs):
+		update_fields = kwargs.get("update_fields")
+		if update_fields is None or {
+			"organization",
+			"organization_id",
+			"site",
+			"site_id",
+		} & set(update_fields):
+			self.refuse_if_moving_a_site_in_use()
+		super().save(*args, **kwargs)
+
+	def delete(self, *args, **kwargs):
+		self.refuse_if_site_in_use()
+		return super().delete(*args, **kwargs)
 
 	def __str__(self):
 		default_label = " (default)" if self.is_default else ""

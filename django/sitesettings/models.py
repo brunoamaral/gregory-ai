@@ -6,7 +6,7 @@ from django.core.exceptions import ValidationError
 from django.core.validators import MaxLengthValidator
 from django.db import models
 from django.contrib.sites.models import Site
-from gregory.models import EncryptedTextField
+from gregory.models import PostmarkCredentialsMixin
 from gregory.utils.trial_field_normalizers import TrialRecruitmentStatus
 
 MCP_DESCRIPTION_MAX_CHARS = 2_000
@@ -105,7 +105,7 @@ def validate_prompt_template(template: str, arguments) -> list[dict]:
 	return canonical
 
 
-class CustomSetting(models.Model):
+class CustomSetting(PostmarkCredentialsMixin, models.Model):
 	setting_id = models.AutoField(primary_key=True)
 	site = models.ForeignKey(Site, on_delete=models.PROTECT)
 	title = models.CharField(max_length=280, blank=False, null=False, unique=True)
@@ -152,18 +152,6 @@ class CustomSetting(models.Model):
 	)
 	mastodon_url = models.URLField(
 		blank=True, default="", help_text="Mastodon profile URL for the email footer."
-	)
-	postmark_api_token = EncryptedTextField(
-		blank=True,
-		null=True,
-		help_text="Postmark API token for this site. Overrides the organisation-level token.",
-	)
-	postmark_api_url = models.URLField(
-		max_length=200,
-		blank=True,
-		null=True,
-		default="https://api.postmarkapp.com/email",
-		help_text="Postmark API URL for this site. Overrides the organisation-level URL.",
 	)
 	privacy_policy_url = models.URLField(
 		blank=True,

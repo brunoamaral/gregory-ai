@@ -532,8 +532,8 @@ class EmailRenderingPipeline:
 			# Editorial content is per site. An email carries the text of the
 			# site it is sent and branded for (the List's site, resolved by
 			# get_site_and_settings), provided the organisation owns it; else the
-			# organisation's default site, the same fallback Lists use when they
-			# name no site.
+			# organisation's default site, the same one a list is given when it is
+			# created without a site.
 			owned_site_ids = OrganizationSite.objects.filter(organization=organization)
 			if site is not None and owned_site_ids.filter(site_id=site.pk).exists():
 				content_site_id = site.pk

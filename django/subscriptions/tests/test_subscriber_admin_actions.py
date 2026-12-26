@@ -15,7 +15,8 @@ from django.utils import timezone
 
 from organizations.models import Organization
 from gregory.models import Team
-from subscriptions.models import Lists, Subscribers, ListSubscription
+from subscriptions.models import Subscribers, ListSubscription
+from subscriptions.tests.helpers import create_list
 
 CHANGELIST_URL = reverse("admin:subscriptions_subscribers_changelist")
 
@@ -38,8 +39,8 @@ class SubscriberAdminActionTests(TestCase):
 		)
 		self.org = Organization.objects.create(name="Org")
 		self.team = Team.objects.create(organization=self.org, name="Team", slug="team")
-		self.list_a = Lists.objects.create(list_name="List A", team=self.team)
-		self.list_b = Lists.objects.create(list_name="List B", team=self.team)
+		self.list_a = create_list(list_name="List A", team=self.team)
+		self.list_b = create_list(list_name="List B", team=self.team)
 		self.client = Client()
 		self.client.force_login(self.superuser)
 

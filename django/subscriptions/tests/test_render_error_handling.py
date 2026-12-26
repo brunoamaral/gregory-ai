@@ -37,13 +37,13 @@ from organizations.models import Organization
 from sitesettings.models import CustomSetting
 from subscriptions.models import (
 	FailedNotification,
-	Lists,
 	SentArticleNotification,
 	Subscribers,
 )
 from templates.emails.components.content_organizer import (
 	get_optimized_email_context as real_get_optimized_email_context,
 )
+from subscriptions.tests.helpers import create_list
 
 
 def _mock_ok_result():
@@ -100,7 +100,7 @@ class BaseRenderErrorTestCase(TestCase):
 class WeeklySummaryRenderErrorTest(BaseRenderErrorTestCase):
 	def setUp(self):
 		super().setUp()
-		self.digest_list = Lists.objects.create(
+		self.digest_list = create_list(
 			list_name="Render Error Digest",
 			weekly_digest=True,
 			team=self.team,
@@ -191,7 +191,7 @@ class WeeklySummaryRenderErrorTest(BaseRenderErrorTestCase):
 class AdminSummaryRenderErrorTest(BaseRenderErrorTestCase):
 	def setUp(self):
 		super().setUp()
-		self.admin_list = Lists.objects.create(
+		self.admin_list = create_list(
 			list_name="Render Error Admin",
 			admin_summary=True,
 			team=self.team,

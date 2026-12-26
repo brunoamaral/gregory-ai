@@ -18,11 +18,11 @@ from sitesettings.models import CustomSetting
 from subscriptions.models import (
 	Announcement,
 	EmailMessage,
-	Lists,
 	ListSubscription,
 	Subscribers,
 )
 from subscriptions.utils.announcement_send import send_announcement
+from subscriptions.tests.helpers import create_list
 
 SEND_EMAIL_TARGET = "subscriptions.utils.announcement_send.send_email"
 
@@ -54,8 +54,9 @@ class SendAnnouncementRecordsEmailMessageTest(TestCase):
 			site=cls.site,
 			title="EM CS",
 			api_domain="api.emailmessage.example.com",
+			postmark_api_token="emailmessage-token",
 		)
-		cls.lst = Lists.objects.create(
+		cls.lst = create_list(
 			list_name="EM List", team=cls.team, site=cls.site
 		)
 		cls.subscriber = Subscribers.objects.create(

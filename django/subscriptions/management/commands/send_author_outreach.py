@@ -39,7 +39,6 @@ import requests
 from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 
-from gregory.models import OrganizationSite
 from sitesettings.models import CustomSetting
 from subscriptions.management.commands.utils.get_credentials import (
 	get_postmark_credentials,
@@ -140,20 +139,11 @@ class Command(BaseCommand):
 				"before sending."
 			)
 
-		org_site = (
-			OrganizationSite.objects.filter(site=site)
-			.select_related("organization")
-			.order_by("-is_default", "id")
-			.first()
-		)
-		organization = org_site.organization if org_site else None
-		postmark_api_token, api_url = get_postmark_credentials(
-			custom_settings=custom_settings, organization=organization
-		)
-		if not postmark_api_token or not api_url:
+		credentials = get_postmark_credentials(site)
+		if not credentials:
 			raise CommandError(
-				f"No Postmark credentials found for site {site.domain!r}, its "
-				"organisation, or Django settings."
+				f"No Postmark credentials found for site {site.domain!r} or its "
+				"organisation."
 			)
 
 		sender_name = custom_settings.sender_name or custom_settings.title
@@ -164,8 +154,7 @@ class Command(BaseCommand):
 				site=site,
 				custom_settings=custom_settings,
 				sender_name=sender_name,
-				postmark_api_token=postmark_api_token,
-				api_url=api_url,
+				credentials=credentials,
 				test_to=test_to,
 				dry_run=dry_run,
 			)
@@ -210,8 +199,7 @@ class Command(BaseCommand):
 			site=site,
 			custom_settings=custom_settings,
 			sender_name=sender_name,
-			postmark_api_token=postmark_api_token,
-			api_url=api_url,
+			credentials=credentials,
 			rows=approved_rows,
 		)
 
@@ -226,8 +214,7 @@ class Command(BaseCommand):
 		site,
 		custom_settings,
 		sender_name,
-		postmark_api_token,
-		api_url,
+		credentials,
 		test_to,
 		dry_run,
 	):
@@ -264,8 +251,8 @@ class Command(BaseCommand):
 				text=text_body,
 				site=site,
 				sender_name=sender_name,
-				api_token=postmark_api_token,
-				api_url=api_url,
+				api_token=credentials.token,
+				api_url=credentials.url,
 				sender_prefix=custom_settings.sender_email_prefix,
 				tag="author_outreach",
 				metadata={"msg_token": str(msg_token), "campaign": campaign.utm_campaign_slug},
@@ -315,8 +302,7 @@ class Command(BaseCommand):
 		site,
 		custom_settings,
 		sender_name,
-		postmark_api_token,
-		api_url,
+		credentials,
 		rows,
 	):
 		slug = campaign.utm_campaign_slug
@@ -494,8 +480,8 @@ class Command(BaseCommand):
 					text=text_body,
 					site=site,
 					sender_name=sender_name,
-					api_token=postmark_api_token,
-					api_url=api_url,
+					api_token=credentials.token,
+					api_url=credentials.url,
 					sender_prefix=custom_settings.sender_email_prefix,
 					tag="author_outreach",
 					metadata={

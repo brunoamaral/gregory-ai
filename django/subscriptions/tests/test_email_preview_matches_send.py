@@ -30,8 +30,9 @@ from django.utils import timezone
 from gregory.models import Articles, ArticleSubjectRelevance, Subject, Team
 from organizations.models import Organization
 from sitesettings.models import CustomSetting
-from subscriptions.models import Lists, Subscribers
+from subscriptions.models import Subscribers
 from templates.emails.views import _build_preview_context
+from subscriptions.tests.helpers import create_list
 
 
 def _mock_ok_result():
@@ -73,7 +74,7 @@ class PreviewMatchesWeeklySummaryRelevancyModeTest(TestCase):
 		)
 		# article_limit smaller than the candidate count forces truncation —
 		# exactly the branch that used to ignore article_sort_order.
-		self.lst = Lists.objects.create(
+		self.lst = create_list(
 			list_name="Preview Relevancy List",
 			team=self.team,
 			weekly_digest=True,
@@ -198,7 +199,7 @@ class PreviewOrganizationTest(TestCase):
 				"postmark_api_url": "https://api.postmarkapp.com/email",
 			},
 		)
-		self.lst = Lists.objects.create(
+		self.lst = create_list(
 			list_name="Preview Org List",
 			team=self.team,
 			weekly_digest=True,

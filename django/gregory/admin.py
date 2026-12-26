@@ -70,6 +70,13 @@ from django.utils.html import format_html, format_html_join, mark_safe
 from django.utils.text import Truncator
 from organizations.models import Organization, OrganizationUser
 from organizations.admin import OrganizationAdmin as BaseOrganizationAdmin
+from gregory.admin_org_sites import OrganizationSiteFormSet
+from subscriptions.admin_postmark import PostmarkInlineMixin, PostmarkPasswordFormMixin
+from subscriptions.utils.postmark_logins import (
+	organization_api_host,
+	organization_username,
+	webhook_address_html,
+)
 
 from .models import (
 	Articles,
@@ -4943,21 +4950,31 @@ class OrganizationSiteInline(admin.TabularInline):
 	"""Inline to manage sites associated with an organization."""
 
 	model = OrganizationSite
+	formset = OrganizationSiteFormSet
 	extra = 1
 	fields = ("site", "is_default")
 	verbose_name = "Site"
 	verbose_name_plural = "Sites"
 
 
-class OrganizationCredentialsInline(admin.StackedInline):
+class OrganizationCredentialsForm(PostmarkPasswordFormMixin):
+	class Meta:
+		model = OrganizationCredentials
+		fields = "__all__"
+
+
+class OrganizationCredentialsInline(PostmarkInlineMixin, admin.StackedInline):
 	"""Inline to manage Postmark/ORCID/EPO OPS credentials for an organization."""
 
 	model = OrganizationCredentials
+	form = OrganizationCredentialsForm
 	extra = 0
 	max_num = 1
 	fields = (
 		"postmark_api_token",
 		"postmark_api_url",
+		"postmark_webhook_address",
+		"regenerate_webhook_password",
 		"orcid_client_id",
 		"orcid_client_secret",
 		"epo_ops_consumer_key",
@@ -4968,6 +4985,17 @@ class OrganizationCredentialsInline(admin.StackedInline):
 	)
 	verbose_name = "Credentials"
 	verbose_name_plural = "Credentials"
+
+	@admin.display(description="Webhook address")
+	def postmark_webhook_address(self, obj):
+		if obj is None or obj.pk is None:
+			return "-"
+		password = obj.postmark_webhook_password
+		return webhook_address_html(
+			organization_username(obj.organization_id),
+			password,
+			organization_api_host(obj.organization_id) if password else "",
+		)
 
 
 class OrganizationApiSettingsInline(admin.StackedInline):

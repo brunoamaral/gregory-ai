@@ -32,6 +32,7 @@ from subscriptions.models import (
 )
 from subscriptions.utils.author_optout import record_author_opt_out
 from subscriptions.utils.email_events import handle_email_event
+from subscriptions.utils.postmark_logins import tenant_login_matches
 from subscriptions.utils.postmark_webhook import handle_subscription_change
 
 logger = logging.getLogger(__name__)
@@ -460,38 +461,52 @@ _POSTMARK_KNOWN_RECORD_TYPES = frozenset(
 )
 
 
+def _basic_auth_login(request):
+	"""The (username, password) sent with HTTP basic auth, or None."""
+	auth_header = request.META.get("HTTP_AUTHORIZATION", "")
+	if not auth_header.startswith("Basic "):
+		return None
+	try:
+		decoded = base64.b64decode(auth_header[len("Basic ") :]).decode("utf-8")
+		username, password = decoded.split(":", 1)
+	except (ValueError, UnicodeDecodeError, binascii.Error):
+		return None
+	return username, password
+
+
 def _postmark_webhook_authorized(request):
 	"""
-	HTTP basic auth against POSTMARK_WEBHOOK_USERNAME/PASSWORD.
+	HTTP basic auth, with either a site's or organisation's own login, or the
+	POSTMARK_WEBHOOK_USERNAME/PASSWORD one.
 
 	Postmark does not support HMAC webhook signatures (their docs say so
 	explicitly, despite a TypeScript sample suggesting otherwise) — basic
 	auth, embedded in the webhook URL Postmark posts to, is the only
 	supported protection. Compared with hmac.compare_digest to avoid a
-	timing side-channel on the credential.
+	timing side-channel on the credential; on bytes, because it refuses
+	non-ASCII text.
 	"""
+	login = _basic_auth_login(request)
+	if login is None:
+		return False
+	username, password = login
+
 	expected_username = os.environ.get("POSTMARK_WEBHOOK_USERNAME", "")
 	expected_password = os.environ.get("POSTMARK_WEBHOOK_PASSWORD", "")
-	if not expected_username or not expected_password:
-		logger.error(
-			"postmark_webhook: POSTMARK_WEBHOOK_USERNAME/POSTMARK_WEBHOOK_PASSWORD "
-			"are not configured; rejecting all requests."
-		)
-		return False
-
-	auth_header = request.META.get("HTTP_AUTHORIZATION", "")
-	if not auth_header.startswith("Basic "):
-		return False
+	if (
+		expected_username
+		and expected_password
+		and hmac.compare_digest(username.encode(), expected_username.encode())
+		& hmac.compare_digest(password.encode(), expected_password.encode())
+	):
+		return True
 
 	try:
-		decoded = base64.b64decode(auth_header[len("Basic ") :]).decode("utf-8")
-		received_username, received_password = decoded.split(":", 1)
-	except (ValueError, UnicodeDecodeError, binascii.Error):
+		return tenant_login_matches(username, password)
+	except Exception:
+		# Anything but a 403 makes Postmark retry for hours.
+		logger.exception("postmark_webhook: could not check the login.")
 		return False
-
-	return hmac.compare_digest(
-		received_username, expected_username
-	) and hmac.compare_digest(received_password, expected_password)
 
 
 @csrf_exempt

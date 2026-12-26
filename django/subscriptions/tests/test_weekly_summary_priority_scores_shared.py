@@ -32,7 +32,8 @@ from django.test.utils import CaptureQueriesContext
 from gregory.models import ArticleSubjectRelevance, Articles, Subject, Team
 from organizations.models import Organization
 from sitesettings.models import CustomSetting
-from subscriptions.models import Lists, Subscribers
+from subscriptions.models import Subscribers
+from subscriptions.tests.helpers import create_list
 
 
 class WeeklySummaryPriorityScoresSharedTest(TestCase):
@@ -65,7 +66,7 @@ class WeeklySummaryPriorityScoresSharedTest(TestCase):
 
 		# article_limit < article count forces the relevancy-mode priority
 		# scoring / truncation branch for every subscriber.
-		self.digest_list = Lists.objects.create(
+		self.digest_list = create_list(
 			list_name="Priority Digest",
 			weekly_digest=True,
 			team=self.team,

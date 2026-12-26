@@ -34,7 +34,38 @@ def _make_announcement(body=""):
 	return ann
 
 
-class ValidateOkTests(SimpleTestCase):
+_CREDENTIALS_LOOKUP = (
+	"subscriptions.utils.announcement_send_validation.get_postmark_credentials"
+)
+
+
+class _WithCredentials(SimpleTestCase):
+	"""The sites here are mocks, so say whether they have Postmark credentials."""
+
+	def setUp(self):
+		patcher = patch(_CREDENTIALS_LOOKUP, return_value=MagicMock())
+		self.credentials = patcher.start()
+		self.addCleanup(patcher.stop)
+
+
+class PostmarkCredentialsCheckTests(_WithCredentials):
+	def test_refuses_a_site_without_credentials(self):
+		self.credentials.return_value = None
+		errors = validate_announcement_send_config(
+			_make_announcement(), _make_site("ex.com"), _make_cs("api.ex.com")
+		)
+		self.assertEqual(len(errors), 1)
+		self.assertIn("Postmark token", errors[0])
+
+	def test_reported_along_with_a_missing_custom_setting(self):
+		self.credentials.return_value = None
+		errors = validate_announcement_send_config(
+			_make_announcement(), _make_site("ex.com"), None
+		)
+		self.assertEqual(len(errors), 2)
+
+
+class ValidateOkTests(_WithCredentials):
 	"""Configurations that should return an empty error list."""
 
 	def test_returns_empty_list_when_all_checks_pass(self):
@@ -75,7 +106,7 @@ class ValidateOkTests(SimpleTestCase):
 		self.assertEqual(errors, [])
 
 
-class ValidateBlockTests(SimpleTestCase):
+class ValidateBlockTests(_WithCredentials):
 	"""Configurations that should produce at least one error."""
 
 	def test_blocks_when_site_is_none(self):
@@ -147,7 +178,7 @@ class ValidateBlockTests(SimpleTestCase):
 		self.assertEqual(hosts, {"api.other.com", "api.third.com"})
 
 
-class ProbeMediaTests(SimpleTestCase):
+class ProbeMediaTests(_WithCredentials):
 	"""Tests for the optional probe_media=True path."""
 
 	def test_probe_media_off_does_not_hit_network(self):

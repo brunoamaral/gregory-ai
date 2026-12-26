@@ -28,7 +28,8 @@ from django.utils.timezone import now
 from gregory.models import Articles, Subject, Team, Trials
 from organizations.models import Organization
 from sitesettings.models import CustomSetting
-from subscriptions.models import Lists, ListSubscription, Subscribers
+from subscriptions.models import ListSubscription, Subscribers
+from subscriptions.tests.helpers import create_list
 
 
 def _mock_ok_result():
@@ -69,7 +70,7 @@ class WeeklySummaryPlainTextTests(TestCase):
 				"postmark_api_url": "https://api.postmarkapp.com/email",
 			},
 		)[0]
-		self.digest_list = Lists.objects.create(
+		self.digest_list = create_list(
 			list_name="Plaintext Weekly List",
 			weekly_digest=True,
 			team=self.team,
@@ -149,7 +150,7 @@ class AdminSummaryPlainTextTests(TestCase):
 			email="admin-reader@example.com",
 			active=True,
 		)
-		self.admin_list = Lists.objects.create(
+		self.admin_list = create_list(
 			list_name="Plaintext Admin List",
 			admin_summary=True,
 			team=self.team,
@@ -212,7 +213,7 @@ class TrialNotificationPlainTextTests(TestCase):
 				"postmark_api_url": "https://api.postmarkapp.com/email",
 			},
 		)[0]
-		self.lst = Lists.objects.create(
+		self.lst = create_list(
 			list_name="Plaintext Trial List",
 			team=self.team,
 			site=self.site,

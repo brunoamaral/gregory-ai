@@ -15,6 +15,9 @@ import logging
 import requests
 from bs4 import BeautifulSoup
 
+from subscriptions.management.commands.utils.get_credentials import (
+	get_postmark_credentials,
+)
 from subscriptions.utils.render_email_body import strip_scheme
 
 logger = logging.getLogger(__name__)
@@ -39,6 +42,7 @@ def validate_announcement_send_config(
 	and are skipped.
 
 	Check 1: site is configured and has a non-empty domain.
+	Check 1b: the site, or its organisation, has Postmark credentials.
 	Check 2: custom_settings exists.
 	Check 3: custom_settings.api_domain is non-empty.
 	Check 4: no <img> in the body points at a host other than api_domain.
@@ -63,6 +67,13 @@ def validate_announcement_send_config(
 		errors.append("No Site is configured for this list.")
 		# Without a site we cannot check api_domain either.
 		return errors
+
+	# --- Check 1b: Postmark credentials ----------------------------------
+	if not get_postmark_credentials(site):
+		errors.append(
+			f"No Postmark token is set for {site.domain} or its organisation, so "
+			"nothing can be sent. Add one in admin → Sites or Organizations."
+		)
 
 	# --- Check 2: custom_settings exists ---------------------------------
 	if custom_settings is None:

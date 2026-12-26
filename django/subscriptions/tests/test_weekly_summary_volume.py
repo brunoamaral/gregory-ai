@@ -27,7 +27,8 @@ from datetime import timedelta
 from gregory.models import Articles, Subject, Team
 from organizations.models import Organization
 from sitesettings.models import CustomSetting
-from subscriptions.models import Lists, Subscribers
+from subscriptions.models import Subscribers
+from subscriptions.tests.helpers import create_list
 
 
 class TestWeeklySummaryVolume(TestCase):
@@ -48,7 +49,7 @@ class TestWeeklySummaryVolume(TestCase):
 			subject_slug="volume-subject",
 		)
 
-		self.digest_list = Lists.objects.create(
+		self.digest_list = create_list(
 			list_name="Volume Digest",
 			weekly_digest=True,
 			team=self.team,
@@ -164,7 +165,7 @@ class TestWeeklySummaryVolume(TestCase):
 
 	def test_lookback_days_default_for_existing_lists(self):
 		"""Lists created without specifying lookback_days have the default of 30."""
-		fresh_list = Lists.objects.create(
+		fresh_list = create_list(
 			list_name="Fresh List",
 			weekly_digest=True,
 			team=self.team,
