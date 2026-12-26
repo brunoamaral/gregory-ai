@@ -96,6 +96,7 @@ from rss.patent_feeds import (
 from rss.search_feeds import SiteArticlesSearchFeed, SiteTrialsSearchFeed, robots_txt
 from rss.sitemaps import sitemap_index, sitemap_section
 from subscriptions.views import (
+	confirm_signup,
 	subscribe_view,
 	unsubscribe_list,
 	unsubscribe_site,
@@ -309,6 +310,11 @@ urlpatterns = (
 		),
 		# Subscriptions route
 		path("subscriptions/new/", subscribe_view),
+		path(
+			"subscriptions/confirm/<str:token>/",
+			confirm_signup,
+			name="confirm_signup",
+		),
 		path(
 			"subscriptions/unsubscribe/<uuid:token>/list/<int:list_id>/",
 			unsubscribe_list,

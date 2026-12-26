@@ -36,6 +36,9 @@ from subscriptions.models import (
 
 logger = logging.getLogger(__name__)
 
+# Change reason in a subscriber's history when they used the link themselves.
+OPTED_OUT = "Opted out of everything"
+
 
 class Source(NamedTuple):
 	"""The Postmark account a suppression came from: a site's or an organisation's."""
@@ -343,6 +346,61 @@ def keep_switched_off(subscriber_id):
 	open_events().filter(subscriber_id=subscriber_id).update(
 		switched_off_subscriber=False
 	)
+
+
+def record_admin_switch_off(subscriber):
+	"""
+	An admin unticked "active" on the subscriber's page. Their lists are left as
+	they are, and the event stays open until an admin turns them back on.
+	"""
+	keep_switched_off(subscriber.pk)
+	SuppressionEvent.objects.create(
+		subscriber=subscriber,
+		email=subscriber.email,
+		record_type=SuppressionEvent.RECORD_TYPE_ADMIN_MANUAL,
+		changed_at=timezone.now(),
+		applies_globally=True,
+	)
+
+
+def opted_out_by_choice(subscriber):
+	"""
+	Whether someone who is switched off did it themselves, as opposed to an
+	admin or a suppression that covers every list.
+	"""
+	if open_events().filter(subscriber=subscriber, applies_globally=True).exists():
+		return False
+	# An admin's change from before those were recorded as events: find who
+	# made the first change of the current inactive spell.
+	first = None
+	for row in subscriber.history.all():
+		if row.active:
+			break
+		if row.history_change_reason == OPTED_OUT:
+			return True
+		first = row
+	return first is None or first.history_user_id is None
+
+
+def complaint_covers(email):
+	"""
+	A function telling whether a spam complaint from this address covers a site.
+	Includes complaints that were only recorded, having arrived late.
+	"""
+	complaints = SuppressionEvent.objects.filter(
+		email__iexact=email,
+		suppress_sending=True,
+		suppression_reason="SpamComplaint",
+		resolved_at__isnull=True,
+	)
+	everywhere, sites = False, set()
+	for event in complaints:
+		everywhere = everywhere or event.applies_globally
+		sites |= event_site_ids(
+			Source(event.source_site_id, event.source_organization_id),
+			event.message_id,
+		)
+	return lambda site_id: everywhere or site_id in sites
 
 
 def resolve_after_admin_reenable(subscriber_ids):

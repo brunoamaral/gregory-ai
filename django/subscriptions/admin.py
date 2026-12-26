@@ -42,8 +42,8 @@ from subscriptions.utils.render_email_body import strip_scheme
 from subscriptions.utils.suppression import (
 	deactivate_subscribers,
 	forget_subscriptions,
-	keep_switched_off,
 	lock_subscribers,
+	record_admin_switch_off,
 	resolve_after_admin_reenable,
 )
 from subscriptions.utils.author_outreach import eligible_authors
@@ -973,7 +973,7 @@ class SubscriberAdmin(admin.ModelAdmin):
 			if obj.active:
 				resolve_after_admin_reenable([obj.pk])
 			else:
-				keep_switched_off(obj.pk)
+				record_admin_switch_off(obj)
 
 	def make_inactive(self, request, queryset):
 		# Materialise the selected IDs: get_queryset() is annotated/distinct, which makes

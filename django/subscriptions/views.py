@@ -27,13 +27,19 @@ from subscriptions.models import (
 	Subscribers,
 	Lists,
 	ListSubscription,
-	SubscriberSiteProfile,
 )
 from subscriptions.utils.author_optout import record_author_opt_out
 from subscriptions.utils.email_events import handle_email_event
 from subscriptions.utils.postmark_logins import tenant_login
 from subscriptions.utils.postmark_webhook import handle_subscription_change
+from subscriptions.utils.signup import (
+	Signup,
+	join_lists,
+	lists_open_to,
+	request_confirmation,
+)
 from subscriptions.utils.suppression import (
+	OPTED_OUT,
 	forget_subscriptions,
 	keep_switched_off,
 	lock_subscribers,
@@ -250,61 +256,39 @@ def subscribe_view(request):
 	if subscriber_form.is_valid():
 		first_name = subscriber_form.cleaned_data["first_name"]
 		last_name = subscriber_form.cleaned_data["last_name"]
-		email = subscriber_form.cleaned_data["email"]
+		# Stored in lower case, so look it up that way.
+		email = subscriber_form.cleaned_data["email"].lower()
 		profile = subscriber_form.cleaned_data.get("profile", "")
 
 		try:
-			subscriber, created = Subscribers.objects.get_or_create(
-				email=email,
-				defaults={
-					"first_name": first_name,
-					"last_name": last_name,
-				},
-			)
-			if not created:
-				subscriber.first_name = first_name
-				subscriber.last_name = last_name
-				subscriber.save()
-
-			# Resolve consent context
-			client_ip = _get_client_ip(request)
 			source_site = _resolve_site_from_request(request)
+			open_lists = lists_open_to(email, subscription_lists)
+			existing = Subscribers.objects.filter(email=email).first()
 
-			# Add to lists via through-model, storing consent data
-			for lst in subscription_lists:
-				ls, ls_created = ListSubscription.objects.get_or_create(
-					subscriber=subscriber,
-					list=lst,
+			# Every outcome shows the same page, so that the form does not
+			# reveal who has opted out.
+			if open_lists and existing and not existing.active:
+				request_confirmation(
+					existing.pk, open_lists, source_site=source_site, profile=profile
+				)
+			elif open_lists:
+				subscriber, created = Subscribers.objects.get_or_create(
+					email=email,
 					defaults={
-						"consent_ip": client_ip,
-						"consent_source_site": source_site,
-						"consent_method": "web_form",
-						"is_active": True,
+						"first_name": first_name,
+						"last_name": last_name,
 					},
 				)
-				if not ls_created and not ls.is_active:
-					# Re-subscribing: reactivate and refresh consent
-					ls.is_active = True
-					ls.unsubscribed_at = None
-					ls.consent_ip = client_ip
-					ls.consent_source_site = source_site
-					ls.consent_method = "web_form"
-					ls.save(
-						update_fields=[
-							"is_active",
-							"unsubscribed_at",
-							"consent_ip",
-							"consent_source_site",
-							"consent_method",
-						]
-					)
-
-			# Create or update the per-site profile
-			if profile and source_site:
-				SubscriberSiteProfile.objects.update_or_create(
-					subscriber=subscriber,
-					site=source_site,
-					defaults={"profile": profile},
+				if not created:
+					subscriber.first_name = first_name
+					subscriber.last_name = last_name
+					subscriber.save()
+				join_lists(
+					subscriber,
+					open_lists,
+					client_ip=_get_client_ip(request),
+					source_site=source_site,
+					profile=profile,
 				)
 
 			return HttpResponseRedirect(f"{redirect_base}/thank-you/")
@@ -337,6 +321,26 @@ def subscribe_view(request):
 		return HttpResponseRedirect(f"{redirect_base}/error/")
 
 
+def confirm_signup(request, token):
+	"""
+	The link emailed to someone who opted out of everything and signed up again.
+	GET only asks, since mail scanners open links; POST turns the lists on.
+	"""
+	signup = Signup.from_token(token)
+	if signup is None:
+		state = "expired"
+	elif request.method == "POST":
+		state = "done" if signup.confirm(_get_client_ip(request)) else "refused"
+	else:
+		state = "ask" if signup.allowed else "refused"
+	return render(
+		request,
+		"subscriptions/signup_confirm.html",
+		{"state": state, "signup": signup},
+		status=200 if state in ("ask", "done") else 400,
+	)
+
+
 # ---------------------------------------------------------------------------
 # Unsubscribe views
 # ---------------------------------------------------------------------------
@@ -353,13 +357,15 @@ def _unsubscribe_confirm(request, token, scope, extra_id=None):
 
 	if request.method == "POST":
 		with transaction.atomic():
-			lock_subscribers([subscriber.pk])
+			locked = lock_subscribers([subscriber.pk])
 			mine = ListSubscription.objects.filter(subscriber=subscriber)
 			if scope == "list":
 				mine = mine.filter(list_id=extra_id)
 			elif scope == "site":
 				mine = mine.filter(list__site_id=extra_id)
 			elif scope == "all":
+				if locked[subscriber.pk].active:
+					subscriber._change_reason = OPTED_OUT
 				subscriber.active = False
 				subscriber.save(update_fields=["active"])
 				keep_switched_off(subscriber.pk)
