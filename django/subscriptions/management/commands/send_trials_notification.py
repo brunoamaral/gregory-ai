@@ -73,7 +73,7 @@ class Command(BaseCommand):
 				)
 				continue
 
-			# Step 2: Resolve site and custom settings for this list (List.site → Org default → global)
+			# Step 2: The list's site and that site's custom settings
 			try:
 				site, customsettings = get_site_and_settings(lst)
 			except Exception as e:

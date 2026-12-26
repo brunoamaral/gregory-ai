@@ -2744,6 +2744,46 @@ class Team(RecordDatesMixin, models.Model):
 			label = f"[Inactive] {label}"
 		return label
 
+	def refuse_if_leaving_the_sites_its_lists_use(self):
+		"""
+		A list must send from a site of its team's organisation, so a team
+		cannot move to one that does not own the sites its lists use.
+		"""
+		if self.pk is None:
+			return
+		# all_objects: soft-deleted teams keep their lists.
+		stored = (
+			Team.all_objects.filter(pk=self.pk)
+			.values_list("organization_id", flat=True)
+			.first()
+		)
+		if stored is None or stored == self.organization_id:
+			return
+		names = list(
+			apps.get_model("subscriptions", "Lists")
+			._default_manager.filter(team_id=self.pk)
+			.exclude(site__organization_sites__organization_id=self.organization_id)
+			.order_by("list_name")
+			.values_list("list_name", flat=True)
+		)
+		if names:
+			raise ValidationError(
+				"This team cannot move to that organisation: it does not own the "
+				f"site used by these email lists: {', '.join(names)}."
+			)
+
+	def clean(self):
+		super().clean()
+		self.refuse_if_leaving_the_sites_its_lists_use()
+
+	def save(self, *args, **kwargs):
+		update_fields = kwargs.get("update_fields")
+		if update_fields is None or {"organization", "organization_id"} & set(
+			update_fields
+		):
+			self.refuse_if_leaving_the_sites_its_lists_use()
+		super().save(*args, **kwargs)
+
 	def delete(self, using=None, keep_parents=False):
 		"""Soft-delete: mark as inactive instead of removing from the database."""
 		self.is_active = False

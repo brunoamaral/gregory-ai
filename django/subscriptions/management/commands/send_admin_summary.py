@@ -81,7 +81,7 @@ class Command(BaseCommand):
 				continue
 			organization = team.organization
 
-			# Resolve site and custom settings for this list (List.site → Org default → global)
+			# The list's site and that site's custom settings
 			try:
 				site, customsettings = get_site_and_settings(admin_list)
 			except Exception as e:

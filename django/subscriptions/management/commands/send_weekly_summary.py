@@ -168,7 +168,7 @@ class Command(BaseCommand):
 				continue
 			organization = team.organization
 
-			# Step 2: Resolve site and custom settings for this list (List.site → Org default → global)
+			# Step 2: The list's site and that site's custom settings
 			try:
 				site, customsettings = get_site_and_settings(digest_list)
 			except Exception as e:

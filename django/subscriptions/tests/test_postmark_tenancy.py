@@ -433,6 +433,62 @@ class OrganizationSiteRulesTests(TestCase):
 		self.check_inline(url, "organization", {"organization": self.b.organization.pk, "is_default": ""})
 
 
+class TeamMoveTests(TestCase):
+	def setUp(self):
+		self.a = Tenant("alpha")
+		self.b = Tenant("beta")
+		self.a.list()
+		self.client.force_login(User.objects.create_superuser("root", "r@x.test", "x"))
+
+	def stored_organization(self):
+		return Team.all_objects.get(pk=self.a.team.pk).organization
+
+	def test_model_refuses_the_move_and_names_the_lists(self):
+		self.a.team.organization = self.b.organization
+		for call in (self.a.team.full_clean, self.a.team.save):
+			with self.assertRaisesMessage(ValidationError, "alpha list"):
+				call()
+		with self.assertRaises(ValidationError):
+			self.a.team.save(update_fields=["organization"])
+		self.a.team.save(update_fields=["slug"])
+		self.assertEqual(self.stored_organization(), self.a.organization)
+
+	def test_inactive_teams_are_covered(self):
+		self.a.team.delete()
+		team = Team.all_objects.get(pk=self.a.team.pk)
+		team.organization = self.b.organization
+		with self.assertRaises(ValidationError):
+			team.save()
+		self.assertEqual(self.stored_organization(), self.a.organization)
+
+	def test_a_team_without_lists_can_move(self):
+		Lists.objects.all().delete()
+		self.a.team.organization = self.b.organization
+		self.a.team.full_clean()
+		self.a.team.save()
+		self.assertEqual(self.stored_organization(), self.b.organization)
+
+	def post_team(self, change):
+		url = reverse("admin:gregory_team_change", args=[self.a.team.pk])
+		data = admin_post_data(self.client.get(url))
+		return self.client.post(url, {**data, **change})
+
+	def test_admin_gives_a_form_error(self):
+		for active in (True, False):
+			Team.all_objects.filter(pk=self.a.team.pk).update(is_active=active)
+			with self.subTest(active=active):
+				change = {"organization": self.b.organization.pk}
+				if not active:
+					change["is_active"] = ""
+				response = self.post_team(change)
+				self.assertContains(response, "does not own the site used by these email lists")
+				self.assertContains(response, "alpha list")
+				self.assertEqual(self.stored_organization(), self.a.organization)
+
+	def test_the_team_page_still_saves(self):
+		self.assertEqual(self.post_team({"api_listed": "on"}).status_code, 302)
+
+
 def basic_auth(username, password):
 	token = base64.b64encode(f"{username}:{password}".encode()).decode()
 	return f"Basic {token}"

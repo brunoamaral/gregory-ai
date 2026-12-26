@@ -261,6 +261,8 @@ Code that creates a list without naming a site gets the organisation's default s
 
 A site cannot be removed from an organisation, or moved to another one, while that organisation has lists using it. Move the lists to another of its sites first. Deleting a whole organisation still works and takes its lists with it.
 
+For the same reason, a team cannot move to an organisation that does not own the sites its lists use. This applies to inactive teams too.
+
 `Lists.site` determines footer branding, links, and unsubscribe URLs for that list's emails, independently of which team the list belongs to. Teams do not carry a site of their own — `Team.site` was removed as part of the site-scoped API visibility project, since production data showed it unmaintained (every team on one organisation pointed at a decommissioned site or nothing).
 
 ---
