@@ -350,7 +350,7 @@ class ListSiteTests(TestCase):
 
 	def test_organisation_without_a_site_is_refused(self):
 		for site in (None, self.a.site):
-			with self.subTest(site=site), self.assertRaises(ValidationError):
+			with self.subTest(named_a_site=site is not None), self.assertRaises(ValidationError):
 				Lists.objects.create(list_name="x", team=self.lone_team, **({"site": site} if site else {}))
 		self.assertFalse(Lists.objects.exists())
 
