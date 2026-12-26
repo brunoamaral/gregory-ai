@@ -8,6 +8,7 @@ from io import StringIO
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.contrib.admin.utils import unquote
+from django.db import transaction
 from django.db.models import Count, Prefetch, Q
 from django.db.models.functions import TruncDate, TruncWeek, TruncMonth
 from django.utils import timezone
@@ -38,7 +39,13 @@ from subscriptions.management.commands.utils.get_credentials import (
 	resolve_postmark_credentials,
 )
 from subscriptions.utils.render_email_body import strip_scheme
-from subscriptions.utils.suppression import deactivate_subscribers
+from subscriptions.utils.suppression import (
+	deactivate_subscribers,
+	forget_subscriptions,
+	keep_switched_off,
+	lock_subscribers,
+	resolve_after_admin_reenable,
+)
 from subscriptions.utils.author_outreach import eligible_authors
 from subscriptions.utils.announcement_send import (
 	render_announcement_email,
@@ -938,7 +945,14 @@ class SubscriberAdmin(admin.ModelAdmin):
 	# out of every list, so the global switch and per-list state stay consistent and the
 	# subscription-based analytics agree with the account flag (no drift).
 	def make_active(self, request, queryset):
-		updated_count = queryset.update(active=True)
+		subscriber_ids = list(queryset.values_list("pk", flat=True))
+		with transaction.atomic():
+			locked = lock_subscribers(subscriber_ids)
+			reenabled = [pk for pk, sub in locked.items() if not sub.active]
+			updated_count = Subscribers.objects.filter(pk__in=subscriber_ids).update(
+				active=True
+			)
+			resolve_after_admin_reenable(reenabled)
 		self.message_user(
 			request,
 			f"{updated_count} subscriber(s) marked active — global email suppression removed. "
@@ -948,6 +962,18 @@ class SubscriberAdmin(admin.ModelAdmin):
 
 	make_active.short_description = "Enable all emails (mark as active)"
 	make_active.allowed_permissions = ("change",)
+
+	def save_model(self, request, obj, form, change):
+		"""The same as the two actions, for the "active" box on the page."""
+		with transaction.atomic():
+			before = lock_subscribers([obj.pk]).get(obj.pk) if change else None
+			super().save_model(request, obj, form, change)
+			if before is None or before.active == obj.active:
+				return
+			if obj.active:
+				resolve_after_admin_reenable([obj.pk])
+			else:
+				keep_switched_off(obj.pk)
 
 	def make_inactive(self, request, queryset):
 		# Materialise the selected IDs: get_queryset() is annotated/distinct, which makes
@@ -1065,9 +1091,13 @@ class SubscriberAdmin(admin.ModelAdmin):
 				added += 1
 			else:
 				# Re-activate if they previously unsubscribed
-				ListSubscription.objects.filter(
+				inactive = ListSubscription.objects.filter(
 					subscriber=sub, list=target_list, is_active=False
-				).update(is_active=True, unsubscribed_at=None)
+				)
+				reenabled = list(inactive.values_list("pk", flat=True))
+				inactive.update(is_active=True, unsubscribed_at=None)
+				if reenabled:
+					forget_subscriptions(sub.pk, reenabled)
 		self.message_user(
 			request,
 			f"{added} subscriber(s) added to '{target_list}' ({queryset.count() - added} already subscribed).",
@@ -1395,6 +1425,7 @@ class SuppressionEventAdmin(admin.ModelAdmin):
 		"suppression_reason",
 		"action_taken",
 		"changed_at",
+		"resolved_at",
 	]
 	list_filter = [
 		"record_type",
@@ -1417,8 +1448,22 @@ class SuppressionEventAdmin(admin.ModelAdmin):
 		"deactivated_list_subscription_ids",
 		"action_taken",
 		"flag_reason",
+		"applies_globally",
+		"switched_off_subscriber",
+		"resolved_at",
+		"source_site",
+		"source_organization",
+		"source_removed",
 		"created_at",
 	]
+	# These name a tenant, so only superusers see them.
+	source_fields = ("source_site", "source_organization", "source_removed")
+
+	def get_fields(self, request, obj=None):
+		fields = super().get_fields(request, obj)
+		if request.user.is_superuser:
+			return fields
+		return [f for f in fields if f not in self.source_fields]
 
 	def has_add_permission(self, request):
 		return False
