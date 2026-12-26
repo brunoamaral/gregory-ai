@@ -85,6 +85,9 @@ class Rule:
 	defer_to: str = ""
 	# Tables to import first although no foreign key says so.
 	after: tuple = ()
+	# LINK only. The columns that make two rows the same, for a table whose
+	# unique indexes are partial and so are not constraints in the catalogue.
+	link_on: tuple = ()
 	# SKIP only. SQL over ``s``: rows that must not be left behind.
 	unless: str = "false"
 	why: str = ""
@@ -130,6 +133,13 @@ _SUBSCRIPTION_ACTIVE = f"""(s.is_active AND NOT EXISTS (
 	SELECT 1 FROM {{src}}.subscribers x
 	JOIN {ID_MAP} m ON m.table_name = 'subscribers' AND m.old_id = x.subscriber_id
 	WHERE x.subscriber_id = s.subscriber_id AND NOT x.active AND m.outcome = 'matched'
+))"""
+
+# Nor may lifting a suppression from there undo an opt-out made here.
+_SWITCHED_OFF = f"""(s.switched_off_subscriber AND NOT EXISTS (
+	SELECT 1 FROM {ID_MAP} m JOIN public.subscribers t ON t.subscriber_id = m.new_id
+	WHERE m.table_name = 'subscribers' AND m.old_id = s.subscriber_id
+	AND m.outcome = 'matched' AND NOT t.active
 ))"""
 
 _REMAPPED_SUBSCRIPTION_IDS = f"""(CASE
@@ -243,8 +253,19 @@ RULES = {
 	"subscriptions_senttrialnotification": _link(),
 	"subscriptions_subscribersiteprofile": _link(),
 	"subscriptions_suppressionevent": _link(
-		columns={"deactivated_list_subscription_ids": _REMAPPED_SUBSCRIPTION_IDS},
+		columns={
+			"deactivated_list_subscription_ids": _REMAPPED_SUBSCRIPTION_IDS,
+			"switched_off_subscriber": _SWITCHED_OFF,
+		},
 		after=("subscriptions_listsubscription",),
+		link_on=(
+			"record_type",
+			"email",
+			"changed_at",
+			"source_site_id",
+			"source_organization_id",
+			"source_removed",
+		),
 	),
 	# Left behind.
 	"labs": _skip(_REBUILT, unless="s.is_manual OR coalesce(s.notes, '') <> ''"),
@@ -563,7 +584,7 @@ class InstanceImport:
 		if rule.action in (MATCH, MAP_ONLY):
 			self._match(table, rule)
 		elif rule.action == LINK:
-			self._match_links(table)
+			self._match_links(table, rule)
 
 		if rule.action == MAP_ONLY:
 			result.left_out += self._run("DELETE FROM stage WHERE __new IS NULL")
@@ -726,8 +747,10 @@ class InstanceImport:
 				f" WHERE st.__new IS NULL ORDER BY st.__old, t.{pk}) p WHERE p.__old = stage.__old"
 			)
 
-	def _match_links(self, table):
+	def _match_links(self, table, rule):
 		candidates = [u for u in self.unique.get(table, ()) if len(u) > 1]
+		if rule.link_on:
+			candidates = [rule.link_on]
 		if len(candidates) != 1:
 			raise ImportProblem(f"{table}: expected one multi-column unique constraint to match on.")
 		cols = candidates[0]
