@@ -255,10 +255,11 @@ When the flag is off (the default), all of the above link to the trial registry'
 
 ## Site Resolution Order
 
-Emails are sent per **List** (`subscriptions.Lists`), not per Team — each list carries its own `site` FK, auto-populated on save if left blank:
+Emails are sent per **List** (`subscriptions.Lists`), not per Team. Every list has a site, and it must be one that belongs to the organisation of the list's team. The admin requires it.
 
-1. **Organisation's default site** — if the list's team's organisation has an `OrganisationSite` with `is_default=True`, use its Site.
-2. **Global fallback** — use `Site.objects.get_current()` (the site configured via `SITE_ID` in Django settings).
+Code that creates a list without naming a site gets the organisation's default site (`is_default=True`), or its first site. If the organisation has no site, the list is refused: an organisation needs a site before it can have lists. There is no fallback to `SITE_ID`.
+
+A site cannot be removed from an organisation, or moved to another one, while that organisation has lists using it. Move the lists to another of its sites first. Deleting a whole organisation still works and takes its lists with it.
 
 `Lists.site` determines footer branding, links, and unsubscribe URLs for that list's emails, independently of which team the list belongs to. Teams do not carry a site of their own — `Team.site` was removed as part of the site-scoped API visibility project, since production data showed it unmaintained (every team on one organisation pointed at a decommissioned site or nothing).
 
@@ -272,25 +273,38 @@ Postmark credentials (API token and API URL) can be set on a site or on an organ
 
 1. Go to **Sites > Sites** in the admin.
 2. Open a Site.
-3. Under **Postmark Integration**, enter the **Postmark API token** and optionally override the **Postmark API URL** (default: `https://api.postmarkapp.com/email`).
+3. Under **Postmark Integration**, enter the **Postmark API token**. Leave the **Postmark API URL** blank for Postmark's standard address.
 
 ### Organisation credentials
 
 1. Go to **Organisations > Organisations** in the admin.
 2. Open an Organisation. The **Credentials** inline only appears once the Organisation has been saved.
-3. In the **Credentials** inline, enter the **Postmark API token** and optionally override the **Postmark API URL**.
+3. In the **Credentials** inline, enter the **Postmark API token**.
+
+One Postmark server belongs to one record. A token that another site or organisation already has is refused: a site that shares its organisation's server leaves its own token blank.
+
+### Webhook address
+
+Saving a token creates a webhook password, and the page then shows the **Webhook address** to paste into that Postmark server's webhook settings. The username is `site-<site id>` or `org-<organisation id>`. The host is the site's `api_domain`, or that of the organisation's default site; if neither is set, the page says so. **Generate a new password** replaces the password, after which Postmark needs the new address. Anyone who can see the token on that page can see the address.
 
 ---
 
 ## Credentials Resolution Order
 
-When sending an email for a list, GregoryAI resolves the list's site (see [Site Resolution Order](#site-resolution-order)), then looks for Postmark credentials in this order:
+When sending an email, GregoryAI takes the list's site (see [Site Resolution Order](#site-resolution-order)) and looks for Postmark credentials:
 
 1. **Site credentials** — `postmark_api_token` and `postmark_api_url` on the site's `CustomSetting`.
-2. **Organisation credentials** — the same two fields on the `OrganizationCredentials` of the organisation that owns the list's team.
-3. **Django settings** — `settings.EMAIL_POSTMARK_API_KEY` and `settings.EMAIL_POSTMARK_API_URL` from the `.env` file.
+2. **Organisation credentials** — the same fields on the `OrganizationCredentials` of the organisation that owns the site.
 
-> **Note:** The fallback is all-or-nothing per level. If a site has a token but no URL (or vice versa), the system falls through to the next level.
+**There is no other fallback.** With no token at either level, nothing is sent, so that one tenant never sends through another's account:
+
+| Email | What happens |
+|---|---|
+| Weekly digest, admin summary, trial alert | The list is skipped and an error is logged |
+| Author outreach | The command stops with an error |
+| Announcements and their test sends | Refused with a message |
+
+The Lists page in the admin has an **Email setup** column, and warns on a list that has an email type switched on but no credentials.
 
 ORCID credentials have no fallback. They are read only from `OrganizationCredentials`, and need both the client ID and the client secret.
 
@@ -316,16 +330,6 @@ Steps:
 6. Enter Postmark credentials on the Organisation page (used by `ms.example.com`, which has none of its own).
 
 ---
-
-## Environment Variables
-
-The Django settings fallback uses these variables from `.env`:
-
-```env
-# Used when neither the site nor the organisation has credentials
-EMAIL_POSTMARK_API_KEY=your-postmark-server-token
-EMAIL_POSTMARK_API_URL=https://api.postmarkapp.com/email
-```
 
 ## MCP editor access
 

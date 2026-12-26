@@ -98,19 +98,19 @@ docker compose pull && docker compose up -d
 GregoryAI uses [Postmark](https://postmarkapp.com/) for transactional emails
 (newsletters, admin digests, clinical trial notifications).
 
-Set `postmark_api_token` and `postmark_api_url` in one of these places. Gregory
-uses the first one that has both values:
+Set the Postmark server token in the Django admin, in one of these places:
 
-1. The site, in the Django admin: **Sites**, then **Postmark Integration**.
-2. The organization's **Credentials** section in the Django admin.
-3. `EMAIL_POSTMARK_API_KEY` and `EMAIL_POSTMARK_API_URL` in `.env`, as a
-   fallback for the whole instance. See step 5.1.
+1. The site: **Sites**, then **Postmark Integration**. Used first.
+2. The organization's **Credentials** section, for its sites that have no token.
+
+With no token in either place, nothing is sent. Once a token is saved, the same
+page shows the webhook address to paste into Postmark.
 
 To get a token:
 
 1. Create a Postmark account and server at <https://postmarkapp.com/>.
 2. Copy your Server API Token.
-3. Enter it in one of the places above, with the URL `https://api.postmarkapp.com/email`.
+3. Enter it in one of the places above. Leave the API URL blank for Postmark's standard address.
 
 #### 5. Get ORCID API Keys (optional)
 
@@ -143,16 +143,11 @@ FERNET_SECRET_KEY=
 
 # --- Email / SMTP ---
 # These variables are only needed if you plan to send notification emails.
-EMAIL_DOMAIN=
 EMAIL_HOST=
 EMAIL_HOST_PASSWORD=
 EMAIL_HOST_USER=
 EMAIL_PORT=587
 EMAIL_USE_TLS=True
-
-# Postmark (fallback; set it per site or organization in the Django admin instead)
-EMAIL_POSTMARK_API_KEY=
-EMAIL_POSTMARK_API_URL=
 ```
 
 #### 6. Configure Server
@@ -293,18 +288,10 @@ Django also allows you to add new sources from where to fetch articles. Take a l
 
 Emails are sent from the `gregory` container using [Postmark](https://postmarkapp.com/).
 
-Set the Postmark credentials in the Django admin, either on the site (**Sites**,
+Set the Postmark token in the Django admin, either on the site (**Sites**,
 then **Postmark Integration**) or in the organization's **Credentials** section.
-The site's values are used first, so each site can have its own Postmark server.
-
-Global fallback environment variables can be set in `.env`:
-
-```bash
-EMAIL_USE_TLS=true
-EMAIL_POSTMARK_API_KEY='YOUR SERVER API TOKEN'
-EMAIL_POSTMARK_API_URL='https://api.postmarkapp.com/email'
-EMAIL_DOMAIN='YOURDOMAIN'
-```
+The site's token is used first, so each site can have its own Postmark server.
+There is no setting for it in `.env`: with no token, nothing is sent.
 
 As an alternative, you can configure Django to use any other SMTP email server
 via the `EMAIL_HOST*` variables.

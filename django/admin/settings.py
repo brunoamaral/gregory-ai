@@ -500,10 +500,6 @@ EMAIL_PORT = os.environ.get('EMAIL_PORT')
 EMAIL_HOST_USER = os.environ.get('EMAIL_HOST_USER')
 EMAIL_HOST_PASSWORD = os.environ.get('EMAIL_HOST_PASSWORD')
 EMAIL_USE_TLS = os.environ.get('EMAIL_USE_TLS', 'True').lower() in ('true', '1', 'yes')
-EMAIL_DOMAIN = os.environ.get('EMAIL_DOMAIN')
-
-EMAIL_POSTMARK_API_KEY = os.environ.get('EMAIL_POSTMARK_API_KEY')
-EMAIL_POSTMARK_API_URL = os.environ.get('EMAIL_POSTMARK_API_URL')
 
 # OpenAlex (author positions and institutions). Optional: the API works without a key,
 # with a smaller shared daily budget.
