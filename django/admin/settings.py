@@ -42,7 +42,6 @@ if SECRET_KEY == 'DEFAULT SECRET_KEY':
     logging.warning("Using default SECRET_KEY for development. DO NOT use in production!")
 
 
-
 def _parse_site_id(value):
 	"""The SITE_ID environment variable as an int; 1 when unset or blank."""
 	value = (value or '').strip()
