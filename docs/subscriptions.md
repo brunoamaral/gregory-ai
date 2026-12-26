@@ -131,9 +131,14 @@ button, so a mail scanner opening the link changes nothing. `POST`:
 
 The token is signed and works for 7 days. The rules above are checked again when
 it is used, so it cannot undo a bounce, complaint or admin action that came after
-it. An address gets at most one confirmation email per day, counted from
-`EmailMessage` rows tagged `signup_confirmation`, which includes failed sends.
-The email contains nothing typed into the form.
+it. It also stops working once the person opts out of everything again. Until
+then, using it twice does no harm.
+
+**An address gets at most one confirmation email every 7 days**, the time a link
+works. The count is of `EmailMessage` rows tagged `signup_confirmation` that
+Postmark accepted, so after a failed send the person can try again at once. The
+limit is shared by every site on the server. The email contains nothing typed
+into the form.
 
 **Who switched someone off** is decided by `opted_out_by_choice` in
 `subscriptions/utils/suppression.py`. An open global `SuppressionEvent` means it

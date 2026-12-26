@@ -5,15 +5,20 @@ The form cannot tell the person from someone typing their address, so only a
 link sent to that address may undo an opt-out from everything.
 """
 
+import importlib
 import re
+import threading
+import time
 from datetime import timedelta
 from unittest import mock
 
 import requests
+from django.apps import apps
 from django.contrib import admin
 from django.contrib.auth.models import User
 from django.core import signing
-from django.test import RequestFactory
+from django.db import connection
+from django.test import RequestFactory, TransactionTestCase
 from django.urls import reverse
 from django.utils import timezone
 
@@ -24,7 +29,9 @@ from subscriptions.models import (
 	SubscriberSiteProfile,
 	SuppressionEvent,
 )
+from subscriptions.tests.test_postmark_tenancy import Tenant
 from subscriptions.tests.test_suppression_per_tenant import EMAIL, Base
+from subscriptions.utils.signup import request_confirmation
 from subscriptions.utils.suppression import OPTED_OUT, deactivate_subscribers
 
 POST = "subscriptions.management.commands.utils.send_email.requests.post"
@@ -133,18 +140,28 @@ class SelfOptOutTests(SignUpBase):
 			self.link().startswith("https://api.alpha.test/subscriptions/confirm/")
 		)
 
-	def test_one_email_a_day(self):
+	def test_one_email_every_seven_days(self):
 		self.sign_up(self.a_list)
-		self.sign_up(self.b_list)
-		self.assertEqual(len(self.emails()), 1)
-		EmailMessage.objects.update(sent_at=timezone.now() - timedelta(hours=25))
-		self.sign_up(self.b_list)
-		self.assertEqual(len(self.emails()), 2)
+		for days, sent in ((6, 1), (8, 2)):
+			EmailMessage.objects.update(sent_at=timezone.now() - timedelta(days=days))
+			self.sign_up(self.b_list)
+			self.assertEqual(len(self.emails()), sent)
 
-	def test_a_failed_send_shows_the_same_page(self):
+	def test_a_failed_send_can_be_tried_again_at_once(self):
 		self.postmark.side_effect = requests.ConnectionError
 		self.sign_up(self.a_list)
+		self.postmark.side_effect = None
+		accepted = self.postmark.return_value
+		refused = mock.Mock(status_code=500)
+		refused.json.return_value = {"ErrorCode": 100, "Message": "Maintenance"}
+		self.postmark.return_value = refused
+		self.sign_up(self.a_list)
 		self.assertState(False, False, active=False)
+		self.postmark.return_value = accepted
+		self.sign_up(self.a_list)
+		self.assertEqual(len(self.emails()), 3)
+		self.sign_up(self.a_list)
+		self.assertEqual(len(self.emails()), 3)
 
 	def test_no_postmark_token(self):
 		self.a.credentials.postmark_api_token = ""
@@ -190,6 +207,23 @@ class SelfOptOutTests(SignUpBase):
 		self.client.post(path)
 		self.assertContains(self.client.post(path), "You are subscribed")
 		self.assertState(True, False, active=True)
+
+	def test_the_link_stops_working_after_opting_out_again(self):
+		self.sign_up(self.a_list)
+		path = self.path()
+		self.client.post(path)
+		self.opt_out_of_everything()
+		self.assertContains(self.client.get(path), "no longer works", status_code=400)
+		self.assertContains(self.client.post(path), "no longer works", status_code=400)
+		self.assertState(False, False, active=False)
+
+	def test_opting_out_again_before_using_the_link(self):
+		self.sign_up(self.a_list)
+		self.opt_out_of_everything()
+		self.assertContains(
+			self.client.post(self.path()), "no longer works", status_code=400
+		)
+		self.assertState(False, False, active=False)
 
 	def test_opting_out_again_and_signing_up_again(self):
 		self.sign_up(self.a_list)
@@ -263,6 +297,19 @@ class SwitchedOffByOthersTests(SignUpBase):
 		self.sign_up(self.a_list)
 		self.assertEqual(len(self.emails()), 1)
 
+	def test_switched_off_with_no_history_at_all(self):
+		ListSubscription.objects.update(is_active=False)
+		Subscribers.objects.update(active=False)
+		self.person.history.all().delete()
+		self.sign_up(self.a_list)
+		path = self.path()
+		for _ in range(2):
+			self.assertContains(self.client.post(path), "You are subscribed")
+		self.assertState(True, False, active=True)
+		self.opt_out_of_everything()
+		self.assertContains(self.client.post(path), "no longer works", status_code=400)
+		self.assertState(False, False, active=False)
+
 	def test_opted_out_while_signed_in_to_the_admin(self):
 		self.client.force_login(User.objects.create_user("editor"))
 		self.opt_out_of_everything()
@@ -321,3 +368,61 @@ class UnchangedTests(SignUpBase):
 		self.sign_up(self.a_list)
 		self.assertState(True, True, active=True)
 		self.assertEqual(self.emails(), [])
+
+
+class AddressesWithCapitalsTests(SignUpBase):
+	def setUp(self):
+		super().setUp()
+		Subscribers.objects.filter(pk=self.person.pk).update(email="Person@Example.com")
+		migration = importlib.import_module(
+			"subscriptions.migrations.0048_lowercase_subscriber_emails"
+		)
+		with connection.schema_editor() as editor:
+			migration.lowercase_emails(apps, editor)
+
+	def test_signing_up(self):
+		self.sign_up(self.a_list)
+		self.assertState(True, True, active=True)
+		self.assertEqual(self.person.email, EMAIL)
+
+	def test_signing_up_after_opting_out(self):
+		self.opt_out_of_everything()
+		self.sign_up(self.a_list)
+		self.assertEqual(self.emails()[0]["To"], EMAIL)
+
+	def test_the_postmark_webhook_finds_them(self):
+		self.suppress(self.a, "HardBounce")
+		self.assertState(False, False, active=False)
+
+
+class SimultaneousSignupsTests(TransactionTestCase):
+	def test_only_one_email_is_sent(self):
+		tenant = Tenant("alpha", org_token="token-a")
+		lst = tenant.list()
+		person = Subscribers.objects.create(first_name="P", email=EMAIL, active=False)
+		start = threading.Barrier(3)
+		errors = []
+
+		def slow_send(*args, **kwargs):
+			time.sleep(0.3)
+			response = mock.Mock(status_code=200)
+			response.json.return_value = {"ErrorCode": 0, "MessageID": "m-1"}
+			return response
+
+		def sign_up():
+			try:
+				start.wait(timeout=10)
+				request_confirmation(person.pk, [lst], source_site=tenant.site)
+			except Exception as error:
+				errors.append(error)
+			finally:
+				connection.close()
+
+		with mock.patch(POST, side_effect=slow_send) as postmark:
+			threads = [threading.Thread(target=sign_up) for _ in range(3)]
+			for thread in threads:
+				thread.start()
+			for thread in threads:
+				thread.join()
+		self.assertEqual(errors, [])
+		self.assertEqual(postmark.call_count, 1)

@@ -40,6 +40,7 @@ from subscriptions.utils.signup import (
 )
 from subscriptions.utils.suppression import (
 	OPTED_OUT,
+	OPTED_OUT_AGAIN,
 	forget_subscriptions,
 	keep_switched_off,
 	lock_subscribers,
@@ -342,7 +343,7 @@ def confirm_signup(request, token):
 	GET only asks, since mail scanners open links; POST turns the lists on.
 	"""
 	signup = Signup.from_token(token)
-	if signup is None:
+	if signup is None or signup.superseded:
 		state = "expired"
 	elif request.method == "POST":
 		state = "done" if signup.confirm(_get_client_ip(request)) else "refused"
@@ -379,8 +380,9 @@ def _unsubscribe_confirm(request, token, scope, extra_id=None):
 			elif scope == "site":
 				mine = mine.filter(list__site_id=extra_id)
 			elif scope == "all":
-				if locked[subscriber.pk].active:
-					subscriber._change_reason = OPTED_OUT
+				subscriber._change_reason = (
+					OPTED_OUT if locked[subscriber.pk].active else OPTED_OUT_AGAIN
+				)
 				subscriber.active = False
 				subscriber.save(update_fields=["active"])
 				keep_switched_off(subscriber.pk)

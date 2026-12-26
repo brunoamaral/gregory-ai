@@ -19,7 +19,7 @@ import logging
 from typing import NamedTuple
 
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Max, Q
 from django.utils import timezone
 
 from gregory.models import OrganizationSite
@@ -36,8 +36,10 @@ from subscriptions.models import (
 
 logger = logging.getLogger(__name__)
 
-# Change reason in a subscriber's history when they used the link themselves.
+# Change reasons in a subscriber's history when they used the link themselves:
+# while their email was on, and while it was already off.
 OPTED_OUT = "Opted out of everything"
+OPTED_OUT_AGAIN = "Opted out of everything while already off"
 
 
 class Source(NamedTuple):
@@ -380,6 +382,19 @@ def opted_out_by_choice(subscriber):
 			return True
 		first = row
 	return first is None or first.history_user_id is None
+
+
+def last_opt_out(subscriber):
+	"""
+	The history id of the last time they opted out of everything, or 0 if that
+	was before the reason was recorded.
+	"""
+	return (
+		subscriber.history.filter(
+			history_change_reason__in=[OPTED_OUT, OPTED_OUT_AGAIN]
+		).aggregate(last=Max("history_id"))["last"]
+		or 0
+	)
 
 
 def complaint_covers(email):

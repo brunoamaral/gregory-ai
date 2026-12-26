@@ -16,8 +16,8 @@ from django.db import transaction
 from django.template.loader import render_to_string
 from django.urls import reverse
 from django.utils import timezone
-
 from sitesettings.models import CustomSetting
+
 from subscriptions.management.commands.utils.get_credentials import (
 	build_unsubscribe_base_url,
 	get_postmark_credentials,
@@ -36,6 +36,7 @@ from subscriptions.models import (
 from subscriptions.utils.postmark import classify_postmark_response
 from subscriptions.utils.suppression import (
 	complaint_covers,
+	last_opt_out,
 	lock_subscribers,
 	opted_out_by_choice,
 )
@@ -43,7 +44,7 @@ from subscriptions.utils.suppression import (
 logger = logging.getLogger(__name__)
 
 CONFIRMATION_TAG = "signup_confirmation"
-CONFIRMATION_INTERVAL = timedelta(days=1)
+# How long a link works, and the least time between two emails to an address.
 LINK_MAX_AGE = timedelta(days=7)
 _SALT = "subscriptions.signup_confirmation"
 
@@ -94,8 +95,9 @@ def lists_open_to(email, lists):
 
 def request_confirmation(subscriber_id, lists, *, source_site, profile=""):
 	"""
-	Email a confirmation link to someone who opted out of everything, at most
-	once a day. Does nothing if an admin or a hard bounce switched them off.
+	Email a confirmation link to someone who opted out of everything, unless
+	they were sent one that still works. Does nothing if an admin or a hard
+	bounce switched them off.
 	"""
 	with transaction.atomic():
 		# Held while sending, so that two requests at once send one email.
@@ -108,7 +110,8 @@ def request_confirmation(subscriber_id, lists, *, source_site, profile=""):
 		if EmailMessage.objects.filter(
 			recipient=subscriber.email,
 			tag=CONFIRMATION_TAG,
-			sent_at__gt=timezone.now() - CONFIRMATION_INTERVAL,
+			accepted=True,
+			sent_at__gt=timezone.now() - LINK_MAX_AGE,
 		).exists():
 			return
 		_send_confirmation(subscriber, lists, source_site, profile)
@@ -132,6 +135,7 @@ def _send_confirmation(subscriber, lists, source_site, profile):
 			"lists": [lst.pk for lst in lists],
 			"site": source_site.pk if source_site else None,
 			"profile": profile,
+			"opt_out": last_opt_out(subscriber),
 		},
 		salt=_SALT,
 	)
@@ -194,6 +198,7 @@ class Signup:
 			)
 		self.source_site = Site.objects.filter(pk=payload["site"]).first()
 		self.profile = payload["profile"]
+		self.opt_out = payload["opt_out"]
 
 	@classmethod
 	def from_token(cls, token):
@@ -204,10 +209,16 @@ class Signup:
 			return None
 
 	@property
+	def superseded(self):
+		"""They have opted out of everything again since the link was sent."""
+		return bool(self.subscriber) and last_opt_out(self.subscriber) > self.opt_out
+
+	@property
 	def allowed(self):
 		return bool(
 			self.subscriber
 			and self.lists
+			and not self.superseded
 			and (self.subscriber.active or opted_out_by_choice(self.subscriber))
 		)
 
