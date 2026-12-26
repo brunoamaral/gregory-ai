@@ -75,7 +75,7 @@ class Command(BaseCommand):
 
 			# Step 2: Resolve site and custom settings for this list (List.site → Org default → global)
 			try:
-				site, customsettings = get_site_and_settings(team, list_obj=lst)
+				site, customsettings = get_site_and_settings(lst)
 			except Exception as e:
 				self.stdout.write(
 					self.style.ERROR(
@@ -84,16 +84,15 @@ class Command(BaseCommand):
 				)
 				continue
 
-			# Resolve Postmark credentials (Site-level CustomSetting → Organization → Django settings)
-			postmark_api_token, api_url = get_postmark_credentials(
-				custom_settings=customsettings, organization=team.organization
-			)
-			if not postmark_api_token or not api_url:
-				self.stdout.write(
-					self.style.ERROR(
-						f"No Postmark credentials found for site, organisation, or Django settings. Skipping list '{lst.list_name}'."
-					)
+			# Site's own Postmark credentials, else its organisation's. No fallback.
+			credentials = get_postmark_credentials(site)
+			if not credentials:
+				message = (
+					f"No Postmark credentials for site '{site.domain}' or its "
+					f"organisation. Skipping list '{lst.list_name}'."
 				)
+				logger.error(message)
+				self.stdout.write(self.style.ERROR(message))
 				continue
 
 			# Step 3: Use the shared utility function to fetch trials
@@ -224,8 +223,8 @@ class Command(BaseCommand):
 						text=text_content,
 						site=site,
 						sender_name=customsettings.sender_name or customsettings.title,
-						api_token=postmark_api_token,
-						api_url=api_url,
+						api_token=credentials.token,
+						api_url=credentials.url,
 						sender_prefix=customsettings.sender_email_prefix,
 						tag="trial_notification",
 					)

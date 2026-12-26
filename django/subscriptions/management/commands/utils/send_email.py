@@ -2,7 +2,6 @@ import logging
 import uuid
 
 import requests
-from django.conf import settings
 
 logger = logging.getLogger(__name__)
 
@@ -14,8 +13,9 @@ def send_email(
 	text,
 	site,
 	sender_name="Gregory AI",
-	api_token=None,
-	api_url=None,
+	*,
+	api_token,
+	api_url,
 	sender_prefix=None,
 	tag=None,
 	metadata=None,
@@ -32,8 +32,8 @@ def send_email(
 	:param text: Plain text body of the email.
 	:param site: Site object for generating the sender email.
 	:param sender_name: Name of the sender (default is "GregoryAI").
-	:param api_token: Custom Postmark API token (if provided).
-	:param api_url: Custom Postmark API URL (if provided).
+	:param api_token: Postmark server API token. Required.
+	:param api_url: Postmark API URL. Required.
 	:param sender_prefix: Local part of the sender address (default: 'gregory').
 	:param tag: Postmark message tag (e.g. "weekly_summary"). Postmark allows
 		exactly one tag per message; used for Postmark-side stats/debugging
@@ -61,13 +61,14 @@ def send_email(
 		must not be tracked in either body (docs/author-outreach.md,
 		"Safeguards").
 	:return: Response object from the Postmark API.
+	:raises ValueError: if the token or URL is blank.
 	"""
+	# Refuse rather than fall back to another account: sending with the wrong
+	# one puts that account's reputation at risk.
+	if not (api_token or "").strip() or not (api_url or "").strip():
+		raise ValueError("A Postmark API token and URL are required to send email.")
 	prefix = sender_prefix or "gregory"
 	sender = f"{sender_name} <{prefix}@{site.domain}>"
-	email_postmark_api_url = api_url or settings.EMAIL_POSTMARK_API_URL
-
-	# Use the provided API token or fall back to the default from settings
-	postmark_api_token = api_token or settings.EMAIL_POSTMARK_API_KEY
 
 	payload = {
 		"MessageStream": "broadcast",
@@ -91,11 +92,11 @@ def send_email(
 		)
 
 	response = requests.post(
-		email_postmark_api_url,
+		api_url,
 		headers={
 			"Accept": "application/json",
 			"Content-Type": "application/json",
-			"X-Postmark-Server-Token": postmark_api_token,
+			"X-Postmark-Server-Token": api_token,
 		},
 		json=payload,
 		timeout=30,
