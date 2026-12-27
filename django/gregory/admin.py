@@ -117,7 +117,6 @@ from .models import (
 	Patents,
 	OrganizationSite,
 	OrganizationApiSettings,
-	ArticleOrgContent,
 	ArticleSiteContent,
 	TrialOrgContent,
 	TrialCountry,
@@ -1230,7 +1229,7 @@ class ArticleSubjectRelevanceInline(TeamEditInlineMixin, admin.TabularInline):
 
 
 class _BaseOrgContentInline(TeamEditInlineMixin, admin.StackedInline):
-	"""Shared inline behaviour for ArticleOrgContent / TrialOrgContent.
+	"""Shared inline behaviour for per-organisation content (TrialOrgContent).
 
 	- Staff users only see/edit rows for their own organisation(s).
 	- Superusers see every row and can add new rows for any organisation.
@@ -6943,7 +6942,7 @@ admin.site.register(SponsorMergeCandidate, SponsorMergeCandidateAdmin)
 
 
 class _BaseOrgContentAdmin(OrganizationFilterMixin, OrgScopedHistoryMixin, SimpleHistoryAdmin):
-	"""Shared admin for ArticleOrgContent / TrialOrgContent standalone pages.
+	"""Shared admin for per-organisation content's standalone pages (TrialOrgContent).
 
 	Use the parent Article/Trial admin for routine editing; this admin exists
 	so users can browse audit history and so superusers can clean up rows
@@ -6972,32 +6971,6 @@ class _BaseOrgContentAdmin(OrganizationFilterMixin, OrgScopedHistoryMixin, Simpl
 						self.fields["organization"].disabled = True
 
 		return ScopedOrgForm
-
-
-@admin.register(ArticleOrgContent)
-class ArticleOrgContentAdmin(_BaseOrgContentAdmin):
-	"""Read-only: editorial content is per site now (ArticleSiteContent). Kept
-	so the legacy rows and their history stay browsable until the table is
-	dropped."""
-
-	list_display = ("article", "organization", "updated_at")
-	raw_id_fields = ("article",)
-	search_fields = _BaseOrgContentAdmin.search_fields + (
-		"article__title",
-		"article__doi",
-	)
-
-	def has_module_perms(self, request):
-		return False
-
-	def has_add_permission(self, request):
-		return False
-
-	def has_change_permission(self, request, obj=None):
-		return False
-
-	def has_delete_permission(self, request, obj=None):
-		return False
 
 
 @admin.register(ArticleSiteContent)

@@ -315,7 +315,6 @@ After moving the last team out, these can remain:
 - **Credentials** (Postmark, ORCID, EPO, NCBI). Copy what the new organisation needs: the values are gone after the delete.
 - **Site links.** Only the link is deleted, not the site.
 - **Members and invitations.** Saving the team in the admin adds the team's members to its new organisation. People who were in the old organisation but not in the team must be added by hand.
-- **Old article takeaways.** Takeaways and plain-English summaries as they were kept before they became per site (`ArticleOrgContent`). They were copied to the sites, and nothing writes to them any more.
 
 The relations are read from the models (`gregory/services/organization_footprint.py`), so a new model that points at an organisation or a team is counted without changing the page.
 
@@ -451,7 +450,7 @@ Clients register themselves, so two commands keep the tables small. Run them fro
 
 ## Editorial content (`?include=editorial`)
 
-Editorial content is the `takeaways` and `summary_plain_english` of a record. Article content is stored per site in `ArticleSiteContent`, so two sites of one organisation can carry different text for the same article. (It used to be per organisation in `ArticleOrgContent`, which is now read-only and is dropped in a later release; a data migration copied every row to each site its organisation owns.) Trial content is still per organisation in `TrialOrgContent`. Article and trial responses include it only when the caller sends `?include=editorial`, nested under `editorial`. Whose content comes back is decided by who the caller is, never by `?team_id=` or any other parameter:
+Editorial content is the `takeaways` and `summary_plain_english` of a record. Article content is stored per site in `ArticleSiteContent`, so two sites of one organisation can carry different text for the same article. Trial content is still per organisation in `TrialOrgContent`. Article and trial responses include it only when the caller sends `?include=editorial`, nested under `editorial`. Whose content comes back is decided by who the caller is, never by `?team_id=` or any other parameter:
 
 | Caller | Articles: site(s) whose content is returned | Trials: organisation(s) |
 |:-------|:--------------------------------------------|:------------------------|

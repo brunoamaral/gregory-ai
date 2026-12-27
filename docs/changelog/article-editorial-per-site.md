@@ -26,7 +26,7 @@ Entry order is by site id. A site with no content for the article still gets an 
 
 ## Data migration
 
-Migration `gregory/0105` copies every `ArticleOrgContent` row to each site its organisation owns, keeping text and timestamps, so a site shows the same content after the upgrade as before. An organisation that owns no site has nothing to show it on and keeps its rows in `ArticleOrgContent` only. The migration applies to an empty database as a no-op and is safe to re-run. `ArticleOrgContent` is read-only from here on and is dropped in a later release.
+Migration `gregory/0105` copies every `ArticleOrgContent` row to each site its organisation owns, keeping text and timestamps, so a site shows the same content after the upgrade as before. An organisation that owns no site has nothing to show it on and keeps its rows in `ArticleOrgContent` only. The migration applies to an empty database as a no-op and is safe to re-run. `ArticleOrgContent` is read-only from here on; it was [dropped later](drop-article-org-content.md).
 
 ## Migration guide
 

@@ -88,6 +88,8 @@ Irreversible but intended (the Token endpoint was removed). No app data lost.
 
 ## Helper command
 
+> `prepare_v24_upgrade` was removed together with `ArticleOrgContent` (migration `gregory/0146`). To upgrade a database that is still at or before `gregory/0047`, run these steps on a release from before that migration, let it migrate fully, then move to the current one.
+
 `gregory/management/commands/prepare_v24_upgrade.py` automates the critical and
 moderate checks above:
 

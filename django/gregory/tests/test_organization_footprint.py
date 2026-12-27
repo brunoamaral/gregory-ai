@@ -18,7 +18,6 @@ from organizations.models import Organization, OrganizationOwner, OrganizationUs
 
 from api.models import APIAccessScheme, APIAccessSchemeLog
 from gregory.models import (
-	ArticleOrgContent,
 	ArticleSubjectRelevance,
 	Articles,
 	MLPredictions,
@@ -30,6 +29,7 @@ from gregory.models import (
 	Subject,
 	Team,
 	TeamCategory,
+	TrialOrgContent,
 	Trials,
 )
 from gregory.services.organization_footprint import (
@@ -103,7 +103,8 @@ class FootprintTestCase(TestCase):
 		scheme = APIAccessScheme.objects.create(organization=org, client_name="Client")
 		APIAccessSchemeLog.objects.create(api_access_scheme=scheme, ip_addr="127.0.0.1", http_code=200)
 		article = Articles.objects.create(title="Own", link=f"https://{org.slug}.test/own")
-		ArticleOrgContent.objects.create(article=article, organization=org, takeaways="T")
+		trial = Trials.objects.create(title="Own", link=f"https://{org.slug}.test/own-trial")
+		TrialOrgContent.objects.create(trial=trial, organization=org, takeaways="T")
 		# History written through the API key points at it, and is unlinked.
 		article.history.update(api_access_scheme=scheme)
 		subscriber = Subscribers.objects.create(
@@ -209,12 +210,12 @@ class FootprintTests(FootprintTestCase):
 		self.assertEqual(own[OrganizationCredentials], 1)
 		self.assertEqual(own[APIAccessScheme], 1)
 		self.assertEqual(own[APIAccessSchemeLog], 1)
-		self.assertEqual(own[ArticleOrgContent], 1)
+		self.assertEqual(own[TrialOrgContent], 1)
 		unlinked = self.by_model(footprint.own, UNLINKED)
 		self.assertEqual(unlinked[SuppressionEvent], 1)
 		self.assertEqual(unlinked[Articles.history.model], 1)
 		self.assertEqual(
-			self.by_model(footprint.own, KEPT), {ArticleOrgContent.history.model: 1}
+			self.by_model(footprint.own, KEPT), {TrialOrgContent.history.model: 1}
 		)
 		counts = direct_counts([self.old.pk])[self.old.pk]
 		self.assertEqual(
@@ -225,7 +226,7 @@ class FootprintTests(FootprintTestCase):
 				OrganizationSite: 1,
 				OrganizationCredentials: 1,
 				APIAccessScheme: 1,
-				ArticleOrgContent: 1,
+				TrialOrgContent: 1,
 				SuppressionEvent: 1,
 			},
 		)
@@ -341,7 +342,7 @@ class OrganizationAdminPageTests(FootprintTestCase):
 			},
 		)
 		# Models without a column are named, not dropped.
-		for name in ("1 old article takeaways", "1 suppression event", "1 organization owner"):
+		for name in ("1 trial org content", "1 suppression event", "1 organization owner"):
 			self.assertIn(name, self.cells(page, self.new)["other_objects"])
 		self.assertEqual(set(self.cells(page, self.empty).values()), {"0"})
 
