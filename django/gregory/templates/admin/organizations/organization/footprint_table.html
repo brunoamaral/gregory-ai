@@ -1,0 +1,15 @@
+{% if rows %}
+	<table>
+		<thead><tr><th scope="col">Object</th><th scope="col">Count</th></tr></thead>
+		<tbody>
+			{% for row in rows %}
+				<tr>
+					<td>{{ row.label }}{% if row.automatic %} (created with every organisation){% endif %}</td>
+					<td>{% if row.url %}<a href="{{ row.url }}">{{ row.count }}</a>{% else %}{{ row.count }}{% endif %}{% if row.inactive %} ({{ row.inactive }} inactive){% endif %}</td>
+				</tr>
+			{% endfor %}
+		</tbody>
+	</table>
+{% else %}
+	<p>None.</p>
+{% endif %}

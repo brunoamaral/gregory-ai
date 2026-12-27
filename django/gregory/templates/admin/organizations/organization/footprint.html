@@ -1,0 +1,25 @@
+<fieldset class="module aligned collapse" id="org-footprint">
+	<details>
+		<summary><h2 class="fieldset-heading">What belongs to this organisation</h2></summary>
+		<div class="form-row">
+			{% if footprint.is_empty %}
+				<p><strong>Nothing is left. This organisation can be deleted safely.</strong></p>
+			{% elif footprint.blocked_by %}
+				<p><strong>Cannot be deleted yet: blocked by {{ footprint.blocked_by|join:", " }}.</strong></p>
+			{% elif footprint.through_teams %}
+				<p><strong>Still has teams. Deleting it also deletes everything in them.</strong></p>
+			{% else %}
+				<p><strong>It has no teams, but the objects below would be deleted with it.</strong></p>
+			{% endif %}
+
+			<h3>Owned by the organisation itself (does not move with a team)</h3>
+			{% include "admin/organizations/organization/footprint_table.html" with rows=footprint.own %}
+			{% if footprint.unlinked %}<p>Would stay, but lose their link to it: {{ footprint.unlinked|join:", " }}.</p>{% endif %}
+			{% if footprint.none_found %}<p>Checked, none found: {{ footprint.none_found|join:", " }}.</p>{% endif %}
+
+			<h3>Owned through its teams (moves with the team)</h3>
+			{% include "admin/organizations/organization/footprint_table.html" with rows=footprint.through_teams %}
+			{% if footprint.through_teams %}<p>Inactive teams are included. “Links” rows only connect two records: articles, trials and patents themselves are never deleted with an organisation.</p>{% endif %}
+		</div>
+	</details>
+</fieldset>
