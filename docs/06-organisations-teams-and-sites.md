@@ -281,6 +281,46 @@ For the same reason, a team cannot move to an organisation that does not own the
 
 ---
 
+## Deleting an organisation
+
+Moving a team to another organisation takes along everything that hangs off the team: subjects, sources, categories, email lists and their subscriptions, predictions. What points at the organisation itself stays behind, and goes when the organisation is deleted.
+
+The admin shows both, so you can check before deleting.
+
+**The list** (`/admin/organizations/organization/`) has three columns:
+
+| Column | Shows |
+|:-------|:------|
+| Teams | All its teams. Inactive ones are included: deleting a team in the admin only deactivates it, but deleting its organisation removes it for good, with everything in it |
+| Other objects | Rows that point straight at the organisation, teams aside |
+| If deleted | **Empty** when there is nothing to lose. Otherwise what a delete would do: blocked, deletes, unlinks |
+
+**The organisation's page** has a *What belongs to this organisation* section with a row per type of object, and a link to the filtered list where there is one. It separates what the organisation owns itself from what it owns through its teams, and says what a delete would do to each:
+
+| Effect | Meaning |
+|:-------|:--------|
+| Deleted | The row goes with the organisation |
+| Unlinked | The row stays, without its reference. For example, a suppression event keeps suppressing but no longer names its source |
+| Blocks the delete | The delete is refused until these are moved or removed. Today only announcements do this |
+| Kept | History rows are never deleted |
+
+The API settings row that every organisation is created with is listed but not counted as a leftover. Staff see these counts only for the organisations they belong to; superusers see them all.
+
+A team that has email lists cannot be moved at present: the team waits for the new organisation to own the site its lists use, and the site cannot leave while those lists use it (see [Site Resolution Order](#site-resolution-order)).
+
+After moving the last team out, these can remain:
+
+- **Announcements.** They block the delete. An unsent one can be given to another organisation from its page. On a sent one the organisation is read-only, so the only way out in the admin is to delete the announcement, which also deletes its send record.
+- **API keys.** A key keeps its organisation even if its site has moved to another one, so deleting the old organisation stops the key working. Create a new key for the client first.
+- **Credentials** (Postmark, ORCID, EPO, NCBI). Copy what the new organisation needs: the values are gone after the delete.
+- **Site links.** Only the link is deleted, not the site.
+- **Members and invitations.** Saving the team in the admin adds the team's members to its new organisation. People who were in the old organisation but not in the team must be added by hand.
+- **Article org contents.** The old per-organisation takeaways, replaced by per-site content and no longer written.
+
+The relations are read from the models (`gregory/services/organization_footprint.py`), so a new model that points at an organisation or a team is counted without changing the page.
+
+---
+
 ## Setting Up Postmark Credentials
 
 Postmark credentials (API token and API URL) can be set on a site or on an organisation. Teams have no credentials of their own: `TeamCredentials` was removed in v24.

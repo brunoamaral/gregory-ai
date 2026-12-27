@@ -74,6 +74,7 @@ from organizations.models import (
 	OrganizationUser,
 )
 from organizations.admin import OrganizationAdmin as BaseOrganizationAdmin
+from gregory.admin_org_footprint import OrganizationFootprintAdminMixin
 from gregory.admin_org_sites import OrganizationSiteFormSet
 from subscriptions.admin_postmark import WEBHOOK_FIELDS, PostmarkInlineMixin, PostmarkPasswordFormMixin
 from subscriptions.utils.postmark_logins import (
@@ -5035,10 +5036,11 @@ for _model in (OrganizationUser, OrganizationInvitation):
 
 
 @admin.register(Organization)
-class OrganizationAdmin(BaseOrganizationAdmin):
-	"""Custom Organization admin that shows associated teams."""
+class OrganizationAdmin(OrganizationFootprintAdminMixin, BaseOrganizationAdmin):
+	"""Custom Organization admin that shows associated teams, and what a delete
+	would touch (see OrganizationFootprintAdminMixin)."""
 
-	list_display = ["name", "slug", "teams_count"]
+	list_display = ["name", "slug", "teams_count", "own_objects_count", "delete_check"]
 	readonly_fields = ("lists_display",)
 	view_on_site = False
 
@@ -5056,11 +5058,6 @@ class OrganizationAdmin(BaseOrganizationAdmin):
 			inlines.append(OrganizationCredentialsInline(self.model, self.admin_site))
 			inlines.append(OrganizationApiSettingsInline(self.model, self.admin_site))
 		return inlines
-
-	def teams_count(self, obj):
-		return obj.teams.count()
-
-	teams_count.short_description = "Teams"
 
 	def lists_display(self, obj):
 		from subscriptions.models import Lists

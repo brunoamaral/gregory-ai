@@ -1,0 +1,19 @@
+<div class="org-footprint">
+	{% if footprint.is_empty %}
+		<p><strong style="color:#2e7d32">Nothing is left. This organisation can be deleted safely.</strong></p>
+	{% elif blocked_by %}
+		<p><strong style="color:#c0392b">Cannot be deleted yet: blocked by {{ blocked_by|join:", " }}.</strong></p>
+	{% elif through_teams %}
+		<p><strong style="color:#c0392b">Still has teams. Deleting it also deletes everything in them.</strong></p>
+	{% else %}
+		<p><strong style="color:#b26a00">It has no teams, but the objects below would be affected.</strong></p>
+	{% endif %}
+
+	<h4>Owned by the organisation itself (does not move with a team)</h4>
+	{% include "admin/organizations/organization/footprint_table.html" with rows=own %}
+	{% if empty %}<p>Checked, none found: {{ empty|join:", " }}.</p>{% endif %}
+
+	<h4>Owned through its teams (moves with the team)</h4>
+	{% include "admin/organizations/organization/footprint_table.html" with rows=through_teams %}
+	{% if through_teams %}<p>Inactive teams are included. “Links” rows only connect two records: articles, trials and patents themselves are never deleted with an organisation.</p>{% endif %}
+</div>
