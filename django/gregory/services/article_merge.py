@@ -36,7 +36,6 @@ from django.db import IntegrityError, transaction
 
 from gregory.models import (
 	Articles,
-	ArticleOrgContent,
 	ArticleSiteContent,
 	ArticleSubjectRelevance,
 )
@@ -111,28 +110,22 @@ def _merge_subject_relevances(keep, rem, stdout=None):
 			rem_rel.delete()
 
 
-def _merge_editorial_contents(keep, rem, accessor, owner_field, stdout=None):
-	"""Union an article's editorial rows (per organisation or per site),
-	preserving the text.
+def _merge_site_contents(keep, rem, stdout=None):
+	"""Union an article's per-site editorial rows, preserving the text.
 
 	Editorial content (takeaways, plain-english summary) is hand-written
 	curation, so -- as with relevance decisions -- a filled field on the
 	removed article fills the same empty field on the survivor rather than
 	being dropped by the generic repoint-on-collision. The survivor's own
-	text otherwise wins. ``accessor`` is the reverse relation on Articles and ``owner_field``
-	the FK on the row naming who it belongs to.
+	text otherwise wins.
 	"""
-	owner_id_attr = f"{owner_field}_id"
-	keep_by_owner = {
-		getattr(c, owner_id_attr): c for c in getattr(keep, accessor).all()
-	}
-	for rem_content in getattr(rem, accessor).all():
-		owner_id = getattr(rem_content, owner_id_attr)
-		existing = keep_by_owner.get(owner_id)
+	keep_by_site = {c.site_id: c for c in keep.site_contents.all()}
+	for rem_content in rem.site_contents.all():
+		existing = keep_by_site.get(rem_content.site_id)
 		if existing is None:
 			rem_content.article = keep
 			rem_content.save(update_fields=["article"])
-			keep_by_owner[owner_id] = rem_content
+			keep_by_site[rem_content.site_id] = rem_content
 			continue
 		# Field by field: a survivor with only takeaways still adopts the
 		# removed row's plain-English summary, and the other way round.
@@ -147,8 +140,8 @@ def _merge_editorial_contents(keep, rem, accessor, owner_field, stdout=None):
 			existing.save(update_fields=adopted)
 			_log(
 				stdout,
-				f"   adopted editorial {', '.join(adopted)} for {owner_field} "
-				f"{owner_id} from article {rem.article_id}",
+				f"   adopted editorial {', '.join(adopted)} for site "
+				f"{rem_content.site_id} from article {rem.article_id}",
 			)
 		rem_content.delete()
 
@@ -203,7 +196,7 @@ def merge_articles(keep, remove, *, stdout=None, recompute=True):
 	# fabricate a through row with `source` defaulted to "manual", clobbering the
 	# real manual/automatic provenance. A truthy `through._meta.auto_created`
 	# (the owning model) marks an implicit through table; explicit through is False.
-	explicit = (ArticleSubjectRelevance, ArticleOrgContent, ArticleSiteContent)
+	explicit = (ArticleSubjectRelevance, ArticleSiteContent)
 	# A survivor with a PubMed record keeps its own PubMed-derived relations: a
 	# union would show one record's PMID next to another's MeSH headings. Decided
 	# per removed article, because the first merge can hand the survivor a record.
@@ -242,12 +235,7 @@ def merge_articles(keep, remove, *, stdout=None, recompute=True):
 
 		# 2. Curation-preserving unions (manual relevance, editorial content).
 		_merge_subject_relevances(keep, rem, stdout=stdout)
-		_merge_editorial_contents(
-			keep, rem, "org_contents", "organization", stdout=stdout
-		)
-		_merge_editorial_contents(
-			keep, rem, "site_contents", "site", stdout=stdout
-		)
+		_merge_site_contents(keep, rem, stdout=stdout)
 
 		# 3. Every other reverse-FK child → repoint to the survivor; drop only on
 		#    a unique collision. A per-child savepoint lets us recover from the

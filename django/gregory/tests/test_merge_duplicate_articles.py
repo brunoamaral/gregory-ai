@@ -29,7 +29,6 @@ from gregory.models import (
 	MeshTerm,
 	PublicationType,
 	ArticleCategoryAssignment,
-	ArticleOrgContent,
 	ArticleSiteContent,
 	Articles,
 	ArticleSubjectRelevance,
@@ -300,29 +299,6 @@ class MergeArticlesServiceTests(MergeFixtureMixin, TestCase):
 			articles=keep, teamcategory=category
 		)
 		self.assertEqual(assignment.source, CategoryAssignmentSource.AUTOMATIC)
-
-	def test_org_content_adopted_into_empty_survivor_slot(self):
-		keep, loser = self.make_dup_pair(
-			"10.1/org", links=("https://ex.org/keep", "https://ex.org/loser")
-		)
-		# Survivor has an empty editorial row; loser's is filled.
-		ArticleOrgContent.objects.create(
-			article=keep, organization=self.org, takeaways="", summary_plain_english=""
-		)
-		ArticleOrgContent.objects.create(
-			article=loser, organization=self.org,
-			takeaways="Key finding", summary_plain_english="Plain summary",
-		)
-
-		with transaction.atomic():
-			merge_articles(keep, [loser])
-
-		content = ArticleOrgContent.objects.get(
-			article=keep, organization=self.org
-		)
-		self.assertEqual(content.takeaways, "Key finding")
-		self.assertEqual(content.summary_plain_english, "Plain summary")
-		self.assertEqual(ArticleOrgContent.objects.count(), 1)
 
 	def test_site_content_adopted_into_empty_survivor_slot(self):
 		keep, loser = self.make_dup_pair(

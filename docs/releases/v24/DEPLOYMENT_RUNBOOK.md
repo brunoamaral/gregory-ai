@@ -10,6 +10,8 @@ Read [`MIGRATION_SAFETY.md`](./MIGRATION_SAFETY.md) before starting.
 
 ## 0. Pre-flight (do not skip)
 
+> `prepare_v24_upgrade` was removed together with `ArticleOrgContent` (migration `gregory/0146`). To upgrade a database that is still at or before `gregory/0047`, run these steps on a release from before that migration, let it migrate fully, then move to the current one.
+
 - [ ] Announce maintenance window; pause cron (`pipeline`, `send_weekly_summary`,
       `send_admin_summary`) so nothing writes mid-migration.
 - [ ] Confirm target version/SHA and tag it (`v24`).

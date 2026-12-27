@@ -1,7 +1,6 @@
 """
 Tests for the per-site editorial inline on the Articles admin page
-(gregory.admin.ArticleSiteContentInline) and the read-only legacy
-ArticleOrgContent admin.
+(gregory.admin.ArticleSiteContentInline) and its standalone admin.
 """
 
 from django.contrib import admin
@@ -12,9 +11,8 @@ from django.test import TestCase
 from django.urls import reverse
 from organizations.models import Organization
 
-from gregory.admin import ArticleOrgContentAdmin, ArticleSiteContentAdmin, ArticleSiteContentInline
+from gregory.admin import ArticleSiteContentAdmin, ArticleSiteContentInline
 from gregory.models import (
-	ArticleOrgContent,
 	Articles,
 	ArticleSiteContent,
 	OrganizationSite,
@@ -232,12 +230,3 @@ class ArticleSiteContentInlineTest(TestCase):
 			row = ArticleSiteContent.objects.get(article=self.article, site=site)
 			for url in self._history_urls(row):
 				self.assertEqual(self.client.get(url).status_code, 200, url)
-
-
-class LegacyOrgContentAdminTest(TestCase):
-	def test_article_org_content_admin_is_read_only(self):
-		model_admin = ArticleOrgContentAdmin(ArticleOrgContent, admin.site)
-		request = type("R", (), {"user": User(is_superuser=True, is_active=True, is_staff=True)})()
-		self.assertFalse(model_admin.has_add_permission(request))
-		self.assertFalse(model_admin.has_change_permission(request))
-		self.assertFalse(model_admin.has_delete_permission(request))

@@ -19,17 +19,9 @@ from gregory.services.organization_footprint import (
 	organization_footprint,
 )
 
-# Names for models whose own name does not say what they hold.
-LABELS = {
-	# Replaced by ArticleSiteContent, which has a copy; nothing writes to it.
-	"gregory.ArticleOrgContent": "Old article takeaways",
-}
-
 
 def model_label(model, count=None):
 	"""A name for ``model``, readable for many-to-many tables too."""
-	if model._meta.label in LABELS:
-		return LABELS[model._meta.label]
 	owner = model._meta.auto_created
 	if owner:
 		for field in owner._meta.local_many_to_many:

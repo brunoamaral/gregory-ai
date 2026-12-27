@@ -4,23 +4,22 @@ organisation owns, so each site keeps showing what it showed before editorial
 content became per site.
 
 pytest runs with --nomigrations, so the migration's function is called
-directly against the test schema.
+directly against the test schema, with the since-dropped table recreated.
 """
 
 import importlib
 
-from django.apps import apps
 from django.contrib.sites.models import Site
 from django.db import connection
 from django.test import TestCase
 from organizations.models import Organization
 
 from gregory.models import (
-	ArticleOrgContent,
 	Articles,
 	ArticleSiteContent,
 	OrganizationSite,
 )
+from gregory.tests.article_org_content_schema import create_old_tables, old_apps
 
 migration = importlib.import_module(
 	"gregory.migrations.0105_copy_org_content_to_site_content"
@@ -29,11 +28,12 @@ migration = importlib.import_module(
 
 def _run_copy():
 	with connection.schema_editor() as schema_editor:
-		migration.copy_org_content_to_sites(apps, schema_editor)
+		migration.copy_org_content_to_sites(old_apps(), schema_editor)
 
 
 class CopyOrgContentToSitesTest(TestCase):
 	def setUp(self):
+		self.old_content = create_old_tables().get_model("gregory", "ArticleOrgContent")
 		self.org = Organization.objects.create(name="Two Sites Org", slug="two-sites-org")
 		self.site_one = Site.objects.create(domain="one.migration.example.com", name="One")
 		self.site_two = Site.objects.create(domain="two.migration.example.com", name="Two")
@@ -44,9 +44,9 @@ class CopyOrgContentToSitesTest(TestCase):
 		self.article = Articles.objects.create(title="Migrated", link="https://m.test/1")
 
 	def test_content_is_copied_to_every_site_of_the_organisation(self):
-		ArticleOrgContent.objects.create(
-			article=self.article,
-			organization=self.org,
+		self.old_content.objects.create(
+			article_id=self.article.pk,
+			organization_id=self.org.pk,
 			takeaways="Org takeaway",
 			summary_plain_english="Org plain",
 		)
@@ -63,8 +63,8 @@ class CopyOrgContentToSitesTest(TestCase):
 		other_org = Organization.objects.create(name="Other Org", slug="other-org")
 		other_site = Site.objects.create(domain="other.migration.example.com", name="O")
 		OrganizationSite.objects.create(organization=other_org, site=other_site)
-		ArticleOrgContent.objects.create(
-			article=self.article, organization=other_org, takeaways="Other org"
+		self.old_content.objects.create(
+			article_id=self.article.pk, organization_id=other_org.pk, takeaways="Other org"
 		)
 
 		_run_copy()
@@ -75,8 +75,8 @@ class CopyOrgContentToSitesTest(TestCase):
 		)
 
 	def test_timestamps_and_nulls_are_preserved(self):
-		row = ArticleOrgContent.objects.create(
-			article=self.article, organization=self.org, takeaways=None
+		row = self.old_content.objects.create(
+			article_id=self.article.pk, organization_id=self.org.pk, takeaways=None
 		)
 
 		_run_copy()
@@ -88,8 +88,8 @@ class CopyOrgContentToSitesTest(TestCase):
 
 	def test_organisation_without_a_site_is_skipped(self):
 		bare = Organization.objects.create(name="Bare Org", slug="bare-org")
-		ArticleOrgContent.objects.create(
-			article=self.article, organization=bare, takeaways="No site"
+		self.old_content.objects.create(
+			article_id=self.article.pk, organization_id=bare.pk, takeaways="No site"
 		)
 
 		_run_copy()
@@ -97,8 +97,8 @@ class CopyOrgContentToSitesTest(TestCase):
 		self.assertEqual(ArticleSiteContent.objects.count(), 0)
 
 	def test_rerun_does_not_overwrite_or_duplicate(self):
-		ArticleOrgContent.objects.create(
-			article=self.article, organization=self.org, takeaways="Original"
+		self.old_content.objects.create(
+			article_id=self.article.pk, organization_id=self.org.pk, takeaways="Original"
 		)
 		_run_copy()
 		ArticleSiteContent.objects.filter(site=self.site_one).update(takeaways="Edited")
