@@ -5040,7 +5040,19 @@ class OrganizationAdmin(OrganizationFootprintAdminMixin, BaseOrganizationAdmin):
 	"""Custom Organization admin that shows associated teams, and what a delete
 	would touch (see OrganizationFootprintAdminMixin)."""
 
-	list_display = ["name", "slug", "teams_count", "own_objects_count", "delete_check"]
+	list_display = [
+		"name",
+		"delete_check",
+		"users_count",
+		"teams_count",
+		"lists_count",
+		"announcements_count",
+		"sites_count",
+		"api_keys_count",
+		"credentials_count",
+		"other_objects",
+		"slug",
+	]
 	readonly_fields = ("lists_display",)
 	view_on_site = False
 

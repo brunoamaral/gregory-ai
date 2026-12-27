@@ -8,7 +8,7 @@ were moved to another one. The counting is in
 from django.contrib import admin
 from django.template.loader import render_to_string
 from django.urls import reverse
-from django.utils.html import format_html
+from django.utils.html import format_html, format_html_join, mark_safe
 from django.utils.http import urlencode
 from django.utils.text import capfirst
 
@@ -35,8 +35,17 @@ GREEN, AMBER, RED = "#2e7d32", "#b26a00", "#c0392b"
 EFFECT_ORDER = (BLOCKS, DELETED, UNLINKED, KEPT)
 
 
+# Names for models whose own name does not say what they hold.
+LABELS = {
+	# Replaced by ArticleSiteContent, which has a copy; nothing writes to it.
+	"gregory.ArticleOrgContent": "Old article takeaways (copied to the sites)",
+}
+
+
 def model_label(model, count=None):
 	"""A name for ``model``, readable for many-to-many tables too."""
+	if model._meta.label in LABELS:
+		return LABELS[model._meta.label]
 	owner = model._meta.auto_created
 	if owner:
 		for field in owner._meta.local_many_to_many:
@@ -44,6 +53,22 @@ def model_label(model, count=None):
 				return f"Links: {owner._meta.verbose_name_plural} – {field.verbose_name}"
 	name = model._meta.verbose_name if count == 1 else model._meta.verbose_name_plural
 	return str(capfirst(name))
+
+
+# Models with a column of their own on the list page.
+COLUMN_MODELS = {
+	"organizations.OrganizationUser",
+	"gregory.Team",
+	"subscriptions.Announcement",
+	"gregory.OrganizationSite",
+	"api.APIAccessScheme",
+	"gregory.OrganizationCredentials",
+}
+
+
+def _count(obj, label):
+	counts = getattr(obj, "footprint_counts", None)
+	return "-" if counts is None else f"{counts.of(label):,}"
 
 
 def _display_order(row):
@@ -86,19 +111,58 @@ class OrganizationFootprintAdminMixin:
 			obj.footprint_counts = counts[obj.pk]
 		return changelist
 
+	@admin.display(description="Users")
+	def users_count(self, obj):
+		return _count(obj, "organizations.OrganizationUser")
+
 	@admin.display(description="Teams")
 	def teams_count(self, obj):
+		shown = _count(obj, "gregory.Team")
+		counts = getattr(obj, "footprint_counts", None)
+		if counts and counts.inactive_teams:
+			return f"{shown} ({counts.inactive_teams} inactive)"
+		return shown
+
+	@admin.display(description="Lists")
+	def lists_count(self, obj):
+		counts = getattr(obj, "footprint_counts", None)
+		return "-" if counts is None else f"{counts.lists:,}"
+
+	@admin.display(description="Announcements")
+	def announcements_count(self, obj):
+		return _count(obj, "subscriptions.Announcement")
+
+	@admin.display(description="Sites")
+	def sites_count(self, obj):
+		return _count(obj, "gregory.OrganizationSite")
+
+	@admin.display(description="API keys")
+	def api_keys_count(self, obj):
+		return _count(obj, "api.APIAccessScheme")
+
+	@admin.display(description="Credentials")
+	def credentials_count(self, obj):
+		return _count(obj, "gregory.OrganizationCredentials")
+
+	@admin.display(description="Other")
+	def other_objects(self, obj):
+		"""Everything without a column, named, so a new model is never missed."""
 		counts = getattr(obj, "footprint_counts", None)
 		if counts is None:
 			return "-"
-		if counts.inactive_teams:
-			return f"{counts.teams} ({counts.inactive_teams} inactive)"
-		return counts.teams
-
-	@admin.display(description="Other objects")
-	def own_objects_count(self, obj):
-		counts = getattr(obj, "footprint_counts", None)
-		return "-" if counts is None else f"{counts.leftovers:,}"
+		others = [
+			f"{count:,} {model_label(model, count).lower()}"
+			for model, count in counts.by_model.items()
+			if model._meta.label not in COLUMN_MODELS
+		]
+		return (
+			format_html_join(
+				mark_safe("<br>"),
+				'<span style="white-space:nowrap">{}</span>',
+				((other,) for other in others),
+			)
+			or "0"
+		)
 
 	@admin.display(description="If deleted")
 	def delete_check(self, obj):
@@ -106,21 +170,16 @@ class OrganizationFootprintAdminMixin:
 		if counts is None:
 			return "-"
 		if counts.is_empty:
-			return format_html('<strong style="color:{}">{}</strong>', GREEN, "Empty")
-		parts = []
-		if counts.blocks:
-			parts.append(f"blocked by {counts.blocks:,}")
-		if counts.teams:
-			parts.append("deletes its teams and their content")
-		if counts.deleted:
-			parts.append(f"deletes {counts.deleted:,}")
-		if counts.unlinked:
-			parts.append(f"unlinks {counts.unlinked:,}")
-		return format_html(
-			'<span style="color:{}">{}</span>',
-			RED if counts.blocks or counts.teams else AMBER,
-			capfirst(", ".join(parts)),
-		)
+			color, text = GREEN, "Empty, safe to delete"
+		elif counts.blocked:
+			color, text = RED, "Blocked by announcements"
+			if not counts.of("subscriptions.Announcement"):
+				text = "Blocked"
+		elif counts.of("gregory.Team"):
+			color, text = RED, "Deletes its teams and their content"
+		else:
+			color, text = AMBER, "No teams, but not empty"
+		return format_html('<span style="color:{}">{}</span>', color, text)
 
 	# Change page
 

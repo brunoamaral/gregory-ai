@@ -13,6 +13,7 @@ from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.html import strip_tags
 from organizations.models import Organization, OrganizationOwner, OrganizationUser
 
 from api.models import APIAccessScheme, APIAccessSchemeLog
@@ -190,7 +191,7 @@ class FootprintTests(FootprintTestCase):
 		self.assertNotIn(Articles, through)
 		self.assertEqual(self.by_model(footprint.own)[OrganizationOwner], 1)
 		self.assertEqual(footprint.through_teams[0].lookup, {"organization__id__exact": self.old.pk})
-		self.assertEqual(direct_counts([self.old.pk])[self.old.pk].teams, 1)
+		self.assertEqual(direct_counts([self.old.pk])[self.old.pk].of("gregory.Team"), 1)
 		self.assertTrue(Team.objects.filter(pk=team.pk).exists())
 
 	def test_leftovers_after_the_team_moved(self):
@@ -214,9 +215,20 @@ class FootprintTests(FootprintTestCase):
 		self.assertEqual(
 			self.by_model(footprint.own, KEPT), {ArticleOrgContent.history.model: 1}
 		)
-		# Site, credentials, two members, owner, API key, article content.
 		counts = direct_counts([self.old.pk])[self.old.pk]
-		self.assertEqual((counts.teams, counts.deleted, counts.unlinked), (0, 7, 1))
+		self.assertEqual(
+			counts.by_model,
+			{
+				OrganizationUser: 2,
+				OrganizationOwner: 1,
+				OrganizationSite: 1,
+				OrganizationCredentials: 1,
+				APIAccessScheme: 1,
+				ArticleOrgContent: 1,
+				SuppressionEvent: 1,
+			},
+		)
+		self.assertFalse(counts.blocked)
 		# The team's content is now the new organisation's.
 		self.assertEqual(
 			self.by_model(self.assertMatchesCollector(self.new).through_teams)[Subject], 3
@@ -233,7 +245,7 @@ class FootprintTests(FootprintTestCase):
 		self.assertEqual(footprint.through_teams[0].model, Team)
 		self.assertEqual(footprint.through_teams[0].inactive, 1)
 		counts = direct_counts([self.old.pk])[self.old.pk]
-		self.assertEqual((counts.teams, counts.inactive_teams), (1, 1))
+		self.assertEqual((counts.of("gregory.Team"), counts.inactive_teams), (1, 1))
 		self.assertFalse(counts.is_empty)
 
 	def test_announcement_blocks_the_delete(self):
@@ -249,7 +261,9 @@ class FootprintTests(FootprintTestCase):
 
 		footprint = organization_footprint(self.old)
 		self.assertEqual([r.model for r in footprint.blocking], [Announcement])
-		self.assertEqual(direct_counts([self.old.pk])[self.old.pk].blocks, 1)
+		counts = direct_counts([self.old.pk])[self.old.pk]
+		self.assertTrue(counts.blocked)
+		self.assertEqual(counts.lists, 1)
 		with self.assertRaises(ProtectedError):
 			self.old.delete()
 
@@ -296,13 +310,45 @@ class OrganizationAdminPageTests(FootprintTestCase):
 	def change_url(self, org):
 		return reverse("admin:organizations_organization_change", args=[org.pk])
 
-	def test_list_page(self):
+	def cells(self, page, org):
+		"""{column: text} of one organisation's row on the list page."""
+		admin = page.context["cl"].model_admin
+		obj = next(o for o in page.context["cl"].result_list if o.pk == org.pk)
+		return {
+			name: strip_tags(str(getattr(admin, name)(obj)))
+			for name in admin.list_display
+			if hasattr(admin, name)
+		}
+
+	def test_list_page_has_a_column_per_type(self):
 		self.fill_own(self.old)
-		self.fill_team(self.old, active=False)
+		self.fill_team(self.old, name="Gone", active=False)
+		team = self.fill_team(self.old)
+		Lists.objects.create(list_name="L", team=team)
+		Announcement.objects.create(subject="A", body="B", organization=self.old)
+		self.fill_own(self.new)
 		page = self.client.get(LIST_URL)
-		self.assertContains(page, "1 (1 inactive)")
-		self.assertContains(page, "Deletes its teams and their content, deletes 7, unlinks 1")
-		self.assertContains(page, ">Empty</strong>", count=2)
+		self.assertEqual(
+			self.cells(page, self.old),
+			{
+				"users_count": "2",
+				"teams_count": "2 (1 inactive)",
+				"lists_count": "1",
+				"announcements_count": "1",
+				"sites_count": "1",
+				"api_keys_count": "1",
+				"credentials_count": "1",
+				"other_objects": self.cells(page, self.new)["other_objects"],
+				"delete_check": "Blocked by announcements",
+			},
+		)
+		# Models without a column are named, not dropped.
+		for name in ("1 old article takeaways", "1 suppression event", "1 organization owner"):
+			self.assertIn(name, self.cells(page, self.new)["other_objects"])
+		self.assertIn("No teams", self.cells(page, self.new)["delete_check"])
+		empty = self.cells(page, self.empty)
+		self.assertEqual(empty.pop("delete_check"), "Empty, safe to delete")
+		self.assertEqual(set(empty.values()), {"0"})
 
 	def test_list_page_queries_do_not_grow_with_the_rows(self):
 		self.client.get(LIST_URL)  # fills Django's content type and site caches

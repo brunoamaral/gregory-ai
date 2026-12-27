@@ -15,9 +15,10 @@ teams: ``Team.objects`` hides the inactive ones, but a delete removes them and
 everything in them.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from graphlib import TopologicalSorter
 
+from django.apps import apps
 from django.db.models import CASCADE, DO_NOTHING, PROTECT, RESTRICT, Count, Q
 from django.db.models.deletion import get_candidate_relations_to_delete
 from organizations.models import Organization
@@ -70,21 +71,23 @@ def incoming_fields(model):
 
 @dataclass
 class DirectCounts:
-	"""Rows pointing straight at one organisation, by effect."""
+	"""Rows pointing straight at one organisation, and its email lists."""
 
-	teams: int = 0
+	# {model: count}, only for models with rows. The settings row created with
+	# every organisation and history rows are left out.
+	by_model: dict = field(default_factory=dict)
 	inactive_teams: int = 0
-	deleted: int = 0
-	unlinked: int = 0
-	blocks: int = 0
+	# Reached through the teams, so already implied by them.
+	lists: int = 0
+	blocked: bool = False
 
-	@property
-	def leftovers(self):
-		return self.deleted + self.unlinked + self.blocks
+	def of(self, label):
+		"""The count for a model given as ``app_label.ModelName``."""
+		return self.by_model.get(apps.get_model(label), 0)
 
 	@property
 	def is_empty(self):
-		return not self.teams and not self.leftovers
+		return not self.by_model
 
 
 def direct_counts(organization_ids):
@@ -99,26 +102,35 @@ def direct_counts(organization_ids):
 	counts = {pk: DirectCounts() for pk in organization_ids}
 	if not counts:
 		return counts
-	for field in incoming_fields(Organization):
-		model = field.model
-		effect = effect_of(field)
+	for relation in incoming_fields(Organization):
+		model = relation.model
+		effect = effect_of(relation)
 		if effect == KEPT or model._meta.label in CREATED_WITH_THE_ORGANIZATION:
 			continue
 		aggregates = {"total": Count("pk")}
 		if model is Team:
 			aggregates["inactive"] = Count("pk", filter=Q(is_active=False))
 		rows = (
-			model._base_manager.filter(**{f"{field.name}__in": list(counts)})
+			model._base_manager.filter(**{f"{relation.name}__in": list(counts)})
 			.order_by()
-			.values_list(field.attname)
+			.values_list(relation.attname)
 			.annotate(**aggregates)
 		)
 		for organization_id, total, *inactive in rows:
 			entry = counts[organization_id]
+			entry.by_model[model] = entry.by_model.get(model, 0) + total
+			entry.blocked = entry.blocked or effect == BLOCKS
 			if model is Team:
-				entry.teams, entry.inactive_teams = total, inactive[0]
-			else:
-				setattr(entry, effect, getattr(entry, effect) + total)
+				entry.inactive_teams = inactive[0]
+	lists = (
+		apps.get_model("subscriptions.Lists")
+		._base_manager.filter(team__organization__in=list(counts))
+		.order_by()
+		.values_list("team__organization")
+		.annotate(total=Count("pk"))
+	)
+	for organization_id, total in lists:
+		counts[organization_id].lists = total
 	return counts
 
 

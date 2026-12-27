@@ -287,13 +287,15 @@ Moving a team to another organisation takes along everything that hangs off the 
 
 The admin shows both, so you can check before deleting.
 
-**The list** (`/admin/organizations/organization/`) has three columns:
+**The list** (`/admin/organizations/organization/`) has a column per type of object:
 
 | Column | Shows |
 |:-------|:------|
 | Teams | All its teams. Inactive ones are included: deleting a team in the admin only deactivates it, but deleting its organisation removes it for good, with everything in it |
-| Other objects | Rows that point straight at the organisation, teams aside |
-| If deleted | **Empty** when there is nothing to lose. Otherwise what a delete would do: blocked, deletes, unlinks |
+| Lists | Email lists of all its teams |
+| Users, Announcements, Sites, API keys, Credentials | Objects that belong to the organisation itself |
+| Other | Any other type that points at the organisation, with its name and count |
+| If deleted | "Empty, safe to delete" when there is nothing to lose. Otherwise what stands in the way |
 
 **The organisation's page** has a *What belongs to this organisation* section with a row per type of object, and a link to the filtered list where there is one. It separates what the organisation owns itself from what it owns through its teams, and says what a delete would do to each:
 
@@ -315,7 +317,7 @@ After moving the last team out, these can remain:
 - **Credentials** (Postmark, ORCID, EPO, NCBI). Copy what the new organisation needs: the values are gone after the delete.
 - **Site links.** Only the link is deleted, not the site.
 - **Members and invitations.** Saving the team in the admin adds the team's members to its new organisation. People who were in the old organisation but not in the team must be added by hand.
-- **Article org contents.** The old per-organisation takeaways, replaced by per-site content and no longer written.
+- **Old article takeaways.** Takeaways and plain-English summaries as they were kept before they became per site (`ArticleOrgContent`). They were copied to the sites, and nothing writes to them any more.
 
 The relations are read from the models (`gregory/services/organization_footprint.py`), so a new model that points at an organisation or a team is counted without changing the page.
 
