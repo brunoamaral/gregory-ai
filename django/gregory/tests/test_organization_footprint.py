@@ -33,6 +33,7 @@ from gregory.models import (
 	Trials,
 )
 from gregory.services.organization_footprint import (
+	BLOCKS,
 	DELETED,
 	KEPT,
 	UNLINKED,
@@ -176,7 +177,7 @@ class FootprintTests(FootprintTestCase):
 		self.assertTrue(footprint.is_empty)
 		# Only the settings row every organisation is created with.
 		self.assertEqual([row.count for row in footprint.own], [1])
-		self.assertTrue(direct_counts([self.empty.pk])[self.empty.pk].is_empty)
+		self.assertEqual(direct_counts([self.empty.pk])[self.empty.pk].by_model, {})
 
 	def test_team_still_in_it(self):
 		self.fill_own(self.old)
@@ -228,7 +229,6 @@ class FootprintTests(FootprintTestCase):
 				SuppressionEvent: 1,
 			},
 		)
-		self.assertFalse(counts.blocked)
 		# The team's content is now the new organisation's.
 		self.assertEqual(
 			self.by_model(self.assertMatchesCollector(self.new).through_teams)[Subject], 3
@@ -246,7 +246,6 @@ class FootprintTests(FootprintTestCase):
 		self.assertEqual(footprint.through_teams[0].inactive, 1)
 		counts = direct_counts([self.old.pk])[self.old.pk]
 		self.assertEqual((counts.of("gregory.Team"), counts.inactive_teams), (1, 1))
-		self.assertFalse(counts.is_empty)
 
 	def test_announcement_blocks_the_delete(self):
 		self.fill_own(self.old)
@@ -260,9 +259,9 @@ class FootprintTests(FootprintTestCase):
 		announcement.lists.add(mailing)
 
 		footprint = organization_footprint(self.old)
-		self.assertEqual([r.model for r in footprint.blocking], [Announcement])
+		self.assertEqual(self.by_model(footprint.own, BLOCKS), {Announcement: 1})
 		counts = direct_counts([self.old.pk])[self.old.pk]
-		self.assertTrue(counts.blocked)
+		self.assertEqual(counts.of("subscriptions.Announcement"), 1)
 		self.assertEqual(counts.lists, 1)
 		with self.assertRaises(ProtectedError):
 			self.old.delete()
@@ -270,7 +269,7 @@ class FootprintTests(FootprintTestCase):
 		announcement.organization = self.new
 		announcement.save()
 		footprint = self.assertMatchesCollector(self.old)
-		self.assertEqual(footprint.blocking, [])
+		self.assertEqual(self.by_model(footprint.own, BLOCKS), {})
 		self.assertEqual(self.by_model(footprint.through_teams)[ListSubscription], 1)
 
 	def test_large_parents_fall_back_to_subqueries(self):
@@ -339,16 +338,12 @@ class OrganizationAdminPageTests(FootprintTestCase):
 				"api_keys_count": "1",
 				"credentials_count": "1",
 				"other_objects": self.cells(page, self.new)["other_objects"],
-				"delete_check": "Blocked by announcements",
 			},
 		)
 		# Models without a column are named, not dropped.
 		for name in ("1 old article takeaways", "1 suppression event", "1 organization owner"):
 			self.assertIn(name, self.cells(page, self.new)["other_objects"])
-		self.assertIn("No teams", self.cells(page, self.new)["delete_check"])
-		empty = self.cells(page, self.empty)
-		self.assertEqual(empty.pop("delete_check"), "Empty, safe to delete")
-		self.assertEqual(set(empty.values()), {"0"})
+		self.assertEqual(set(self.cells(page, self.empty).values()), {"0"})
 
 	def test_list_page_queries_do_not_grow_with_the_rows(self):
 		self.client.get(LIST_URL)  # fills Django's content type and site caches
@@ -367,12 +362,19 @@ class OrganizationAdminPageTests(FootprintTestCase):
 	def test_change_page_says_an_empty_organisation_is_safe(self):
 		page = self.client.get(self.change_url(self.empty))
 		self.assertContains(page, "Nothing is left.")
-		self.assertContains(page, "created with every organisation, not a leftover")
+		self.assertContains(page, "created with every organisation")
 
 	def test_change_page_lists_leftovers_and_blockers(self):
 		self.fill_own(self.old)
 		page = self.client.get(self.change_url(self.old))
 		self.assertContains(page, "It has no teams, but the objects below")
+		self.assertContains(page, "lose their link to it: 1 suppression event")
+		# Collapsed, and after everything else on the page.
+		html = page.content.decode()
+		self.assertIn("<details>", html[html.index('id="org-footprint"') :])
+		self.assertGreater(
+			html.index('id="org-footprint"'), html.rindex('class="js-inline-admin-formset')
+		)
 		Announcement.objects.create(subject="A", body="B", organization=self.old)
 		page = self.client.get(self.change_url(self.old))
 		self.assertContains(page, "Cannot be deleted yet: blocked by 1 announcement.")
@@ -381,7 +383,6 @@ class OrganizationAdminPageTests(FootprintTestCase):
 		page = self.client.get(reverse("admin:organizations_organization_add"))
 		self.assertEqual(page.status_code, 200)
 		self.assertNotContains(page, "What belongs to this organisation")
-		self.assertNotContains(page, "If it is deleted")
 
 	def test_links_open_a_list_of_the_same_rows(self):
 		self.fill_own(self.old)

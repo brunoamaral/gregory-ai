@@ -79,15 +79,10 @@ class DirectCounts:
 	inactive_teams: int = 0
 	# Reached through the teams, so already implied by them.
 	lists: int = 0
-	blocked: bool = False
 
 	def of(self, label):
 		"""The count for a model given as ``app_label.ModelName``."""
 		return self.by_model.get(apps.get_model(label), 0)
-
-	@property
-	def is_empty(self):
-		return not self.by_model
 
 
 def direct_counts(organization_ids):
@@ -104,8 +99,10 @@ def direct_counts(organization_ids):
 		return counts
 	for relation in incoming_fields(Organization):
 		model = relation.model
-		effect = effect_of(relation)
-		if effect == KEPT or model._meta.label in CREATED_WITH_THE_ORGANIZATION:
+		if (
+			effect_of(relation) == KEPT
+			or model._meta.label in CREATED_WITH_THE_ORGANIZATION
+		):
 			continue
 		aggregates = {"total": Count("pk")}
 		if model is Team:
@@ -119,7 +116,6 @@ def direct_counts(organization_ids):
 		for organization_id, total, *inactive in rows:
 			entry = counts[organization_id]
 			entry.by_model[model] = entry.by_model.get(model, 0) + total
-			entry.blocked = entry.blocked or effect == BLOCKS
 			if model is Team:
 				entry.inactive_teams = inactive[0]
 	lists = (
@@ -172,10 +168,6 @@ class Footprint:
 	@property
 	def leftovers(self):
 		return [row for row in self.own if row.counts_as_leftover]
-
-	@property
-	def blocking(self):
-		return [row for row in self.own + self.through_teams if row.effect == BLOCKS]
 
 	@property
 	def is_empty(self):

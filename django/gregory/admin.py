@@ -5042,7 +5042,7 @@ class OrganizationAdmin(OrganizationFootprintAdminMixin, BaseOrganizationAdmin):
 
 	list_display = [
 		"name",
-		"delete_check",
+		"slug",
 		"users_count",
 		"teams_count",
 		"lists_count",
@@ -5051,7 +5051,6 @@ class OrganizationAdmin(OrganizationFootprintAdminMixin, BaseOrganizationAdmin):
 		"api_keys_count",
 		"credentials_count",
 		"other_objects",
-		"slug",
 	]
 	readonly_fields = ("lists_display",)
 	view_on_site = False

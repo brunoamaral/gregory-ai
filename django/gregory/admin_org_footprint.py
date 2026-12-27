@@ -6,39 +6,23 @@ were moved to another one. The counting is in
 """
 
 from django.contrib import admin
-from django.template.loader import render_to_string
 from django.urls import reverse
-from django.utils.html import format_html, format_html_join, mark_safe
+from django.utils.html import format_html_join, mark_safe
 from django.utils.http import urlencode
 from django.utils.text import capfirst
 
 from gregory.services.organization_footprint import (
 	BLOCKS,
 	DELETED,
-	KEPT,
 	UNLINKED,
 	direct_counts,
 	organization_footprint,
 )
 
-EFFECT_LABELS = {
-	DELETED: "Deleted",
-	UNLINKED: "Unlinked: the row stays, without its reference",
-	BLOCKS: "Blocks the delete",
-	KEPT: "Kept: history is never deleted",
-}
-
-GREEN, AMBER, RED = "#2e7d32", "#b26a00", "#c0392b"
-
-
-# Blocking rows first: they are what has to be dealt with.
-EFFECT_ORDER = (BLOCKS, DELETED, UNLINKED, KEPT)
-
-
 # Names for models whose own name does not say what they hold.
 LABELS = {
 	# Replaced by ArticleSiteContent, which has a copy; nothing writes to it.
-	"gregory.ArticleOrgContent": "Old article takeaways (copied to the sites)",
+	"gregory.ArticleOrgContent": "Old article takeaways",
 }
 
 
@@ -72,10 +56,10 @@ def _count(obj, label):
 
 
 def _display_order(row):
-	"""Teams first, then objects in the order a delete reaches them, then links."""
+	"""Teams first, then what blocks a delete, then other objects, then links."""
 	return (
 		row.model._meta.label != "gregory.Team",
-		EFFECT_ORDER.index(row.effect),
+		row.effect != BLOCKS,
 		bool(row.model._meta.auto_created),
 	)
 
@@ -155,87 +139,49 @@ class OrganizationFootprintAdminMixin:
 			for model, count in counts.by_model.items()
 			if model._meta.label not in COLUMN_MODELS
 		]
-		return (
-			format_html_join(
-				mark_safe("<br>"),
-				'<span style="white-space:nowrap">{}</span>',
-				((other,) for other in others),
-			)
-			or "0"
-		)
-
-	@admin.display(description="If deleted")
-	def delete_check(self, obj):
-		counts = getattr(obj, "footprint_counts", None)
-		if counts is None:
-			return "-"
-		if counts.is_empty:
-			color, text = GREEN, "Empty, safe to delete"
-		elif counts.blocked:
-			color, text = RED, "Blocked by announcements"
-			if not counts.of("subscriptions.Announcement"):
-				text = "Blocked"
-		elif counts.of("gregory.Team"):
-			color, text = RED, "Deletes its teams and their content"
-		else:
-			color, text = AMBER, "No teams, but not empty"
-		return format_html('<span style="color:{}">{}</span>', color, text)
+		return format_html_join(mark_safe("<br>"), "{}", ((o,) for o in others)) or "0"
 
 	# Change page
 
-	def get_readonly_fields(self, request, obj=None):
-		return (*super().get_readonly_fields(request, obj), "footprint_display")
-
-	def get_fields(self, request, obj=None):
-		# Django appends the read-only fields to the main fieldset; this one has
-		# a fieldset of its own, for the users who may see it.
-		fields = super().get_fields(request, obj)
-		return [name for name in fields if name != "footprint_display"]
-
-	def get_fieldsets(self, request, obj=None):
-		fieldsets = list(super().get_fieldsets(request, obj))
+	def render_change_form(self, request, context, *args, **kwargs):
+		"""Pass the breakdown to change_form.html, which shows it last."""
+		obj = context.get("original")
 		if obj is not None and self._may_see_counts(request, obj.pk):
-			# The display method only receives the object, and needs the request
-			# to link to the lists this user may open.
-			obj._footprint_request = request
-			fieldsets.append(
-				("What belongs to this organisation", {"fields": ("footprint_display",)})
-			)
-		return fieldsets
+			context["org_footprint"] = self._footprint_context(request, obj)
+		return super().render_change_form(request, context, *args, **kwargs)
 
-	@admin.display(description="If it is deleted")
-	def footprint_display(self, obj):
-		request = getattr(obj, "_footprint_request", None)
-		if request is None:
-			return "-"
+	def _footprint_context(self, request, obj):
 		footprint = organization_footprint(obj)
-		return render_to_string(
-			"admin/organizations/organization/footprint.html",
-			{
-				"footprint": footprint,
-				"own": self._rows(request, footprint.own),
-				"through_teams": self._rows(request, footprint.through_teams),
-				"empty": sorted(model_label(model) for model in footprint.empty_models),
-				"blocked_by": [
-					f"{row.count:,} {model_label(row.model, row.count).lower()}"
-					for row in footprint.blocking
-				],
-			},
-		)
+		return {
+			"is_empty": footprint.is_empty,
+			"own": self._rows(request, footprint.own),
+			"through_teams": self._rows(request, footprint.through_teams),
+			"unlinked": self._names(footprint, UNLINKED),
+			"blocked_by": self._names(footprint, BLOCKS),
+			"none_found": sorted(model_label(model) for model in footprint.empty_models),
+		}
+
+	def _names(self, footprint, effect):
+		return [
+			f"{row.count:,} {model_label(row.model, row.count).lower()}"
+			for row in footprint.own + footprint.through_teams
+			if row.effect == effect
+		]
 
 	def _rows(self, request, rows):
-		return [self._row(request, row) for row in sorted(rows, key=_display_order)]
-
-	def _row(self, request, row):
-		return {
-			"label": model_label(row.model),
-			"count": f"{row.count:,}",
-			"inactive": row.inactive,
-			"effect": EFFECT_LABELS[row.effect],
-			"blocks": row.effect == BLOCKS,
-			"automatic": row.effect != KEPT and not row.counts_as_leftover,
-			"url": self._list_url(request, row),
-		}
+		"""What would stop a delete or go with it. Rows that would stay are only
+		named under the tables, and history is not affected at all."""
+		return [
+			{
+				"label": model_label(row.model),
+				"count": f"{row.count:,}",
+				"inactive": row.inactive,
+				"automatic": not row.counts_as_leftover,
+				"url": self._list_url(request, row),
+			}
+			for row in sorted(rows, key=_display_order)
+			if row.effect in (BLOCKS, DELETED)
+		]
 
 	def _list_url(self, request, row):
 		"""The admin list filtered to these rows, if there is one to open."""

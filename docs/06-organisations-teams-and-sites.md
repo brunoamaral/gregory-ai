@@ -295,16 +295,14 @@ The admin shows both, so you can check before deleting.
 | Lists | Email lists of all its teams |
 | Users, Announcements, Sites, API keys, Credentials | Objects that belong to the organisation itself |
 | Other | Any other type that points at the organisation, with its name and count |
-| If deleted | "Empty, safe to delete" when there is nothing to lose. Otherwise what stands in the way |
 
-**The organisation's page** has a *What belongs to this organisation* section with a row per type of object, and a link to the filtered list where there is one. It separates what the organisation owns itself from what it owns through its teams, and says what a delete would do to each:
+An organisation with 0 in every column is empty and can be deleted.
 
-| Effect | Meaning |
-|:-------|:--------|
-| Deleted | The row goes with the organisation |
-| Unlinked | The row stays, without its reference. For example, a suppression event keeps suppressing but no longer names its source |
-| Blocks the delete | The delete is refused until these are moved or removed. Today only announcements do this |
-| Kept | History rows are never deleted |
+**The organisation's page** has a collapsed *What belongs to this organisation* section at the end. It says whether anything stands in the way of a delete, and lists every type of object with its count and a link to the filtered list where there is one. It separates what the organisation owns itself from what it owns through its teams. A delete would have one of these effects:
+
+- **Announcements** make Django refuse the delete until they are moved or removed.
+- **Suppression events**, and history rows written with one of the organisation's API keys, stay but lose their link to it. The section names them under the table.
+- **Everything else listed** is deleted with the organisation. History rows are always kept.
 
 The API settings row that every organisation is created with is listed but not counted as a leftover. Staff see these counts only for the organisations they belong to; superusers see them all.
 

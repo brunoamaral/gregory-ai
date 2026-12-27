@@ -1,12 +1,11 @@
 {% if rows %}
 	<table>
-		<thead><tr><th scope="col">Object</th><th scope="col">Count</th><th scope="col">If the organisation is deleted</th></tr></thead>
+		<thead><tr><th scope="col">Object</th><th scope="col">Count</th></tr></thead>
 		<tbody>
 			{% for row in rows %}
 				<tr>
-					<td>{{ row.label }}</td>
+					<td>{{ row.label }}{% if row.automatic %} (created with every organisation){% endif %}</td>
 					<td>{% if row.url %}<a href="{{ row.url }}">{{ row.count }}</a>{% else %}{{ row.count }}{% endif %}{% if row.inactive %} ({{ row.inactive }} inactive){% endif %}</td>
-					<td>{% if row.blocks %}<strong style="color:#c0392b">{{ row.effect }}</strong>{% else %}{{ row.effect }}{% endif %}{% if row.automatic %} (created with every organisation, not a leftover){% endif %}</td>
 				</tr>
 			{% endfor %}
 		</tbody>
